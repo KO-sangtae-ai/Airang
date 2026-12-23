@@ -1,4 +1,9 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:syncfusion_flutter_pdf/pdf.dart';
 
 import '../models/storybook.dart';
 import '../services/book_storage_service.dart';
@@ -26,57 +31,37 @@ class _DraftPage {
 }
 
 class _AddBookScreenState extends State<AddBookScreen> {
+  static const int _maxPages = 20;
+  // 한국어 동화 낭독 기준: 30초 ≈ 약 140자
+  static const int _targetCharsPer30Sec = 140;
+
   static const List<String> _emojis = [
-    '🐰',
-    '🧸',
-    '🐶',
-    '🐱',
-    '🦁',
-    '🐘',
-    '🐥',
-    '🌙',
-    '⭐',
-    '🚗',
-    '🚂',
-    '🌈',
-    '🌸',
-    '🍎',
-    '🐠',
-    '🦋',
+    '🐰', '🧸', '🐶', '🐱', '🦁', '🐘', '🐥', '🌙',
+    '⭐', '🚗', '🚂', '🌈', '🌸', '🍎', '🐠', '🦋',
   ];
 
   static const List<Color> _coverColors = [
-    Color(0xFFFFE0B2),
-    Color(0xFFF8BBD0),
-    Color(0xFFBBDEFB),
-    Color(0xFFC8E6C9),
-    Color(0xFFE1BEE7),
-    Color(0xFFFFF9C4),
+    Color(0xFFFFE0B2), Color(0xFFF8BBD0), Color(0xFFBBDEFB),
+    Color(0xFFC8E6C9), Color(0xFFE1BEE7), Color(0xFFFFF9C4),
   ];
 
   static const List<Color> _pageColors = [
-    Color(0xFFFFF3E0),
-    Color(0xFFFCE4EC),
-    Color(0xFFE3F2FD),
-    Color(0xFFE8F5E9),
-    Color(0xFFEDE7F6),
-    Color(0xFFFFFDE7),
+    Color(0xFFFFF3E0), Color(0xFFFCE4EC), Color(0xFFE3F2FD),
+    Color(0xFFE8F5E9), Color(0xFFEDE7F6), Color(0xFFFFFDE7),
   ];
 
   static const List<Color> _accentColors = [
-    Color(0xFFFB8C00),
-    Color(0xFFE91E63),
-    Color(0xFF1E88E5),
-    Color(0xFF43A047),
-    Color(0xFF7E57C2),
-    Color(0xFFFBC02D),
+    Color(0xFFFB8C00), Color(0xFFE91E63), Color(0xFF1E88E5),
+    Color(0xFF43A047), Color(0xFF7E57C2), Color(0xFFFBC02D),
   ];
 
   final _titleController = TextEditingController();
   final _bulkPasteController = TextEditingController();
   String _coverEmoji = '🐰';
   Color _coverColor = _coverColors[0];
+  StoryLength _selectedLength = StoryLength.short;
   bool _saving = false;
+  bool _loadingFile = false;
 
   final List<_DraftPage> _pages = [
     _DraftPage(emoji: '🌙'),
@@ -93,7 +78,160 @@ class _AddBookScreenState extends State<AddBookScreen> {
     super.dispose();
   }
 
+  /// 긴 문장을 문장 경계 기준으로 나누어 최대 20페이지(약 30초/페이지)로 맞춥니다.
+  List<String> _splitIntoMax20Pages(String rawText) {
+    final cleaned = rawText
+        .replaceAll('\r\n', '\n')
+        .replaceAll(RegExp(r'[ \t]+'), ' ')
+        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+        .trim();
+
+    if (cleaned.isEmpty) return [];
+
+    // 문장 단위 분리
+    final rawSentences = cleaned
+        .split(RegExp(r'(?<=[.!?…。！？])\s+|\n+'))
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+
+    if (rawSentences.isEmpty) return [cleaned];
+
+    final totalChars = rawSentences.fold<int>(0, (sum, s) => sum + s.length);
+    final balancedTarget = (totalChars / _maxPages).ceil();
+    final targetChars = balancedTarget > _targetCharsPer30Sec
+        ? balancedTarget
+        : _targetCharsPer30Sec;
+
+    final chunks = <String>[];
+    final buf = StringBuffer();
+
+    for (final sentence in rawSentences) {
+      if (buf.isEmpty) {
+        buf.write(sentence);
+      } else if (buf.length + 1 + sentence.length <= targetChars ||
+          chunks.length >= _maxPages - 1) {
+        // 이미 19페이지가 찼다면 남은 문장은 마지막(20번째) 페이지에 모음
+        buf.write(' ');
+        buf.write(sentence);
+      } else {
+        chunks.add(buf.toString().trim());
+        buf
+          ..clear()
+          ..write(sentence);
+      }
+    }
+
+    if (buf.isNotEmpty) {
+      chunks.add(buf.toString().trim());
+    }
+
+    return chunks;
+  }
+
+  Future<void> _pickAndImportFile() async {
+    if (_loadingFile) return;
+    setState(() => _loadingFile = true);
+
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['txt', 'pdf'],
+        withData: true,
+      );
+
+      if (result == null || result.files.isEmpty) return;
+
+      final file = result.files.first;
+      final ext = (file.extension ?? '').toLowerCase();
+      final bytes = file.bytes ??
+          (file.path != null ? await File(file.path!).readAsBytes() : null);
+
+      if (bytes == null || bytes.isEmpty) {
+        throw Exception('파일 내용을 읽을 수 없어요.');
+      }
+
+      String extracted = '';
+      if (ext == 'txt') {
+        extracted = utf8.decode(bytes, allowMalformed: true);
+      } else if (ext == 'pdf') {
+        final doc = PdfDocument(inputBytes: bytes);
+        try {
+          extracted = PdfTextExtractor(doc).extractText();
+        } finally {
+          doc.dispose();
+        }
+      } else {
+        throw Exception('TXT 또는 PDF 파일만 업로드할 수 있어요.');
+      }
+
+      extracted = extracted.trim();
+      if (extracted.isEmpty) {
+        throw Exception('파일에서 글자를 찾지 못했어요. (스캔 이미지 PDF는 지원되지 않아요.)');
+      }
+
+      final baseTitle = file.name.replaceAll(RegExp(r'\.(txt|pdf)$', caseSensitive: false), '');
+      if (_titleController.text.trim().isEmpty && baseTitle.isNotEmpty) {
+        _titleController.text = baseTitle;
+      }
+
+      _bulkPasteController.text = extracted;
+      final chunks = _splitIntoMax20Pages(extracted);
+      _applyChunks(chunks, forceLong: true);
+
+      if (!mounted) return;
+      final avgSec = ((extracted.length / chunks.length) / 4.6).round();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '파일을 불러와 장편 ${chunks.length}페이지로 나눴어요! (페이지당 약 $avgSec초)',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('업로드 실패: $e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _loadingFile = false);
+      }
+    }
+  }
+
+  void _applyChunks(List<String> chunks, {bool forceLong = false}) {
+    if (chunks.isEmpty) return;
+
+    setState(() {
+      for (final p in _pages) {
+        p.dispose();
+      }
+      _pages
+        ..clear()
+        ..addAll(
+          List.generate(
+            chunks.length,
+            (i) => _DraftPage(
+              initialText: chunks[i],
+              emoji: _emojis[i % _emojis.length],
+            ),
+          ),
+        );
+
+      if (forceLong || chunks.length >= 8) {
+        _selectedLength = StoryLength.long;
+      }
+    });
+  }
+
   void _addPage() {
+    if (_pages.length >= _maxPages) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('최대 20페이지까지 만들 수 있어요.')),
+      );
+      return;
+    }
     setState(() {
       _pages.add(_DraftPage(emoji: _emojis[_pages.length % _emojis.length]));
     });
@@ -116,34 +254,15 @@ class _AddBookScreenState extends State<AddBookScreen> {
       return;
     }
 
-    // 빈 줄(엔터 2번) 기준으로 페이지 자동 나누기
-    final chunks = raw
-        .split(RegExp(r'\n\s*\n+'))
-        .map((e) => e.trim())
-        .where((e) => e.isNotEmpty)
-        .toList();
-
-    if (chunks.isEmpty) return;
-
-    setState(() {
-      for (final p in _pages) {
-        p.dispose();
-      }
-      _pages
-        ..clear()
-        ..addAll(
-          List.generate(
-            chunks.length,
-            (i) => _DraftPage(
-              initialText: chunks[i],
-              emoji: _emojis[i % _emojis.length],
-            ),
-          ),
-        );
-    });
+    final chunks = _splitIntoMax20Pages(raw);
+    _applyChunks(chunks, forceLong: raw.length >= 500 || chunks.length >= 8);
 
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('${chunks.length}페이지로 자동 나누기를 완료했어요!')),
+      SnackBar(
+        content: Text(
+          '${chunks.length}페이지(${_selectedLength.label})로 자동 나누기를 완료했어요!',
+        ),
+      ),
     );
   }
 
@@ -184,11 +303,12 @@ class _AddBookScreenState extends State<AddBookScreen> {
     final book = StoryBook(
       id: id,
       title: title,
-      subtitle: '내가 추가한 동화 · ${validPages.length}쪽',
+      subtitle: '${_selectedLength.label} 동화 · ${validPages.length}쪽',
       coverEmoji: _coverEmoji,
       coverColor: _coverColor,
       pages: validPages,
       isCustom: true,
+      length: _selectedLength,
     );
 
     await widget.bookStorageService.addCustomBook(book);
@@ -217,7 +337,7 @@ class _AddBookScreenState extends State<AddBookScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
         children: [
-          // 1. 제목 및 표지 설정
+          // 1. 제목, 단편/장편 구분 및 표지 설정
           Card(
             elevation: 0,
             color: Colors.white,
@@ -238,11 +358,32 @@ class _AddBookScreenState extends State<AddBookScreen> {
                     controller: _titleController,
                     decoration: InputDecoration(
                       labelText: '동화 제목',
-                      hintText: '예: 토끼의 달님 여행',
+                      hintText: '예: 흥부와 놀부',
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(14),
                       ),
                     ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('동화 길이 구분', style: TextStyle(fontSize: 13)),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    children: StoryLength.values.map((len) {
+                      final selected = _selectedLength == len;
+                      return ChoiceChip(
+                        selected: selected,
+                        label: Text(
+                          len == StoryLength.short ? '단편 (짧은 동화)' : '장편 (최대 20쪽)',
+                        ),
+                        selectedColor: len.color,
+                        labelStyle: TextStyle(
+                          color: selected ? Colors.white : len.color,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        onSelected: (_) => setState(() => _selectedLength = len),
+                      );
+                    }).toList(),
                   ),
                   const SizedBox(height: 14),
                   const Text('표지 그림', style: TextStyle(fontSize: 13)),
@@ -294,7 +435,7 @@ class _AddBookScreenState extends State<AddBookScreen> {
 
           const SizedBox(height: 14),
 
-          // 2. 전체 글 한 번에 붙여넣기 (선택)
+          // 2. TXT / PDF 파일 업로드 또는 긴 글 자동 분할
           Card(
             elevation: 0,
             color: const Color(0xFFFFF8E1),
@@ -307,21 +448,41 @@ class _AddBookScreenState extends State<AddBookScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    '간편 입력: 전체 글 한 번에 나누기',
+                    '간편 입력: 파일 업로드 · 자동 20페이지 분할',
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 4),
                   const Text(
-                    '문단 사이를 빈 줄(엔터 2번)로 띄워서 붙여넣으면 자동으로 페이지가 나뉘어요.',
+                    '전래동화 TXT·PDF 파일을 올리거나 전체 글을 붙여넣으면, '
+                    '페이지당 약 30초 분량으로 최대 20페이지까지 장편으로 자동 나뉘어요.',
                     style: TextStyle(fontSize: 12, color: Colors.black54),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: _loadingFile ? null : _pickAndImportFile,
+                      icon: _loadingFile
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.upload_file_rounded),
+                      label: Text(
+                        _loadingFile ? '파일 읽는 중...' : 'TXT / PDF 파일 업로드 (장편)',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   TextField(
                     controller: _bulkPasteController,
                     maxLines: 4,
                     decoration: InputDecoration(
-                      hintText:
-                          '옛날 옛적에 아기 토끼가 살았어요.\n\n달님을 보러 산을 올랐답니다.',
+                      hintText: '또는 여기에 전래동화 전체 문장을 붙여넣어 주세요.',
                       fillColor: Colors.white,
                       filled: true,
                       border: OutlineInputBorder(
@@ -335,7 +496,7 @@ class _AddBookScreenState extends State<AddBookScreen> {
                     child: FilledButton.tonalIcon(
                       onPressed: _splitBulkTextIntoPages,
                       icon: const Icon(Icons.auto_fix_high_rounded),
-                      label: const Text('페이지 자동 나누기'),
+                      label: const Text('페이지 자동 나누기 (최대 20쪽)'),
                     ),
                   ),
                 ],
@@ -350,7 +511,7 @@ class _AddBookScreenState extends State<AddBookScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                '2. 페이지별 내용 (${_pages.length}쪽)',
+                '2. 페이지별 내용 (${_pages.length}/$_maxPages쪽 · ${_selectedLength.label})',
                 style:
                     const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
               ),
@@ -384,6 +545,14 @@ class _AddBookScreenState extends State<AddBookScreen> {
                             color: Colors.black54,
                           ),
                         ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${_pages[i].textController.text.length}자',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.black45,
+                          ),
+                        ),
                         const Spacer(),
                         if (_pages.length > 1)
                           IconButton(
@@ -396,6 +565,7 @@ class _AddBookScreenState extends State<AddBookScreen> {
                     TextField(
                       controller: _pages[i].textController,
                       maxLines: 3,
+                      onChanged: (_) => setState(() {}),
                       decoration: InputDecoration(
                         hintText: '이 페이지에서 읽어줄 문장을 적어주세요.',
                         border: OutlineInputBorder(
