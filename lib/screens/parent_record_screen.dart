@@ -1,13 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/storybook.dart';
 import '../services/audio_service.dart';
 import '../services/book_storage_service.dart';
 import 'add_book_screen.dart';
 
-/// 부모 메뉴 1단계: 가로 스크롤 대신 세로 목록으로 동화책을 선택하는 화면
+/// 부모 메뉴 1단계: 세로 목록으로 동화책을 선택하고 백업/복원을 관리하는 화면
 class ParentRecordScreen extends StatefulWidget {
   final AudioService audioService;
   final BookStorageService bookStorageService;
@@ -73,6 +74,138 @@ class _ParentRecordScreenState extends State<ParentRecordScreen> {
     }
   }
 
+  Future<void> _openBackupDialog() async {
+    final importController = TextEditingController();
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('동화책 백업 · 복원'),
+        content: SizedBox(
+          width: 360,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '업데이트 전 [백업 복사]를 눌러 메모장이나 카카오톡 나와의 채팅에 붙여두면, '
+                  '새 버전을 설치한 뒤 언제든 복원할 수 있어요.',
+                  style: TextStyle(fontSize: 13, color: Colors.black87),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.tonalIcon(
+                    onPressed: () async {
+                      final customBooks =
+                          await widget.bookStorageService.loadCustomBooks();
+                      if (customBooks.isEmpty) {
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('아직 직접 추가한 동화책이 없어요.'),
+                          ),
+                        );
+                        return;
+                      }
+                      final json = await widget.bookStorageService
+                          .exportCustomBooksJson();
+                      await Clipboard.setData(ClipboardData(text: json));
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            '동화책 ${customBooks.length}권 백업 데이터를 복사했어요! 메모장이나 카톡에 저장해 두세요.',
+                          ),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.copy_rounded),
+                    label: const Text('백업 복사 (내 동화책 전체)'),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                const Divider(),
+                const SizedBox(height: 10),
+                const Text(
+                  '백업 복원하기',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: importController,
+                  maxLines: 4,
+                  decoration: InputDecoration(
+                    hintText: '복사해 둔 백업 텍스트를 여기에 붙여넣어 주세요.',
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton.icon(
+                      onPressed: () async {
+                        final data = await Clipboard.getData('text/plain');
+                        if (data?.text != null) {
+                          importController.text = data!.text!;
+                        }
+                      },
+                      icon: const Icon(Icons.paste_rounded, size: 18),
+                      label: const Text('붙여넣기'),
+                    ),
+                    const SizedBox(width: 6),
+                    FilledButton.icon(
+                      onPressed: () async {
+                        try {
+                          final added = await widget.bookStorageService
+                              .importCustomBooksJson(importController.text);
+                          await _loadBooksAndCounts();
+                          if (!ctx.mounted) return;
+                          Navigator.of(ctx).pop();
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                added > 0
+                                    ? '동화책 $added권을 복원했어요!'
+                                    : '새로 복원할 동화책이 없어요(이미 모두 있어요).',
+                              ),
+                            ),
+                          );
+                        } catch (e) {
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('백업 형식이 올바르지 않아요. 다시 확인해 주세요.'),
+                            ),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.restore_rounded, size: 18),
+                      label: const Text('복원하기'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('닫기'),
+          ),
+        ],
+      ),
+    );
+
+    importController.dispose();
+  }
+
   Future<void> _openBookRecorder(StoryBook book) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
@@ -117,6 +250,11 @@ class _ParentRecordScreenState extends State<ParentRecordScreen> {
         title: const Text('부모 메뉴 · 동화 목록'),
         backgroundColor: Colors.transparent,
         actions: [
+          IconButton(
+            onPressed: _openBackupDialog,
+            icon: const Icon(Icons.save_alt_rounded),
+            tooltip: '백업 · 복원',
+          ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: FilledButton.tonalIcon(
