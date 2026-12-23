@@ -17,9 +17,20 @@ class LibraryScreen extends StatefulWidget {
 class _LibraryScreenState extends State<LibraryScreen> {
   final AudioService _audioService = AudioService();
   final BookStorageService _bookStorageService = BookStorageService();
+  final TextEditingController _searchController = TextEditingController();
 
   List<StoryBook> _books = [];
+  String _searchQuery = '';
   final Map<String, Map<VoiceRole, int>> _recordingCounts = {};
+
+  List<StoryBook> get _filteredBooks {
+    final query = _searchQuery.trim().toLowerCase();
+    if (query.isEmpty) return _books;
+    return _books.where((book) {
+      return book.title.toLowerCase().contains(query) ||
+          book.subtitle.toLowerCase().contains(query);
+    }).toList();
+  }
 
   @override
   void initState() {
@@ -87,26 +98,29 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   void dispose() {
+    _searchController.dispose();
     _audioService.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final books = _filteredBooks;
+
     return Scaffold(
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
         title: const Text(
           '엄마아빠 동화',
-          style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+          style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
         ),
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: FilledButton.tonalIcon(
               onPressed: _openParentMode,
-              icon: const Icon(Icons.settings_rounded),
+              icon: const Icon(Icons.settings_rounded, size: 18),
               label: const Text('부모 메뉴'),
             ),
           ),
@@ -114,38 +128,83 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ),
       body: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                '어떤 동화를 들어볼까요?',
-                style: TextStyle(fontSize: 18, color: Colors.black54),
-              ),
-              const SizedBox(height: 16),
-              Expanded(
-                child: GridView.builder(
-                  itemCount: _books.length,
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 340,
-                    crossAxisSpacing: 16,
-                    mainAxisSpacing: 16,
-                    childAspectRatio: 0.95,
+              // 동화책 검색창
+              TextField(
+                controller: _searchController,
+                onChanged: (value) => setState(() => _searchQuery = value),
+                decoration: InputDecoration(
+                  hintText: '동화책 제목 검색...',
+                  prefixIcon: const Icon(Icons.search_rounded),
+                  suffixIcon: _searchQuery.isNotEmpty
+                      ? IconButton(
+                          onPressed: () {
+                            _searchController.clear();
+                            setState(() => _searchQuery = '');
+                          },
+                          icon: const Icon(Icons.close_rounded),
+                          tooltip: '지우기',
+                        )
+                      : null,
+                  filled: true,
+                  fillColor: Colors.white,
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
                   ),
-                  itemBuilder: (context, index) {
-                    final book = _books[index];
-                    final counts = _recordingCounts[book.id] ?? {};
-                    final momCount = counts[VoiceRole.mom] ?? 0;
-                    final dadCount = counts[VoiceRole.dad] ?? 0;
-
-                    return _BookCard(
-                      book: book,
-                      momCount: momCount,
-                      dadCount: dadCount,
-                      onTap: () => _openBook(book),
-                    );
-                  },
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    borderSide: BorderSide.none,
+                  ),
                 ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                _searchQuery.trim().isEmpty
+                    ? '전체 동화책 ${books.length}권'
+                    : '검색 결과 ${books.length}권',
+                style: const TextStyle(fontSize: 13, color: Colors.black54),
+              ),
+              const SizedBox(height: 10),
+              // 작은 사이즈 동화책 카드 그리드
+              Expanded(
+                child: books.isEmpty
+                    ? Center(
+                        child: Text(
+                          '"${_searchQuery.trim()}" 검색 결과가 없어요.',
+                          style: const TextStyle(
+                            fontSize: 15,
+                            color: Colors.black54,
+                          ),
+                        ),
+                      )
+                    : GridView.builder(
+                        itemCount: books.length,
+                        gridDelegate:
+                            const SliverGridDelegateWithMaxCrossAxisExtent(
+                          maxCrossAxisExtent: 190,
+                          crossAxisSpacing: 12,
+                          mainAxisSpacing: 12,
+                          childAspectRatio: 0.88,
+                        ),
+                        itemBuilder: (context, index) {
+                          final book = books[index];
+                          final counts = _recordingCounts[book.id] ?? {};
+                          final momCount = counts[VoiceRole.mom] ?? 0;
+                          final dadCount = counts[VoiceRole.dad] ?? 0;
+
+                          return _CompactBookCard(
+                            book: book,
+                            momCount: momCount,
+                            dadCount: dadCount,
+                            onTap: () => _openBook(book),
+                          );
+                        },
+                      ),
               ),
             ],
           ),
@@ -155,13 +214,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 }
 
-class _BookCard extends StatelessWidget {
+class _CompactBookCard extends StatelessWidget {
   final StoryBook book;
   final int momCount;
   final int dadCount;
   final VoidCallback onTap;
 
-  const _BookCard({
+  const _CompactBookCard({
     required this.book,
     required this.momCount,
     required this.dadCount,
@@ -174,12 +233,12 @@ class _BookCard extends StatelessWidget {
 
     return Material(
       color: book.coverColor,
-      borderRadius: BorderRadius.circular(28),
+      borderRadius: BorderRadius.circular(20),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(28),
+        borderRadius: BorderRadius.circular(20),
         child: Padding(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(12),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -187,7 +246,7 @@ class _BookCard extends StatelessWidget {
                 child: Center(
                   child: Text(
                     book.coverEmoji,
-                    style: const TextStyle(fontSize: 78),
+                    style: const TextStyle(fontSize: 44),
                   ),
                 ),
               ),
@@ -199,26 +258,28 @@ class _BookCard extends StatelessWidget {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 20,
+                      fontSize: 14,
+                      height: 1.25,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 4),
                   Text(
-                    book.subtitle,
-                    style: const TextStyle(fontSize: 13, color: Colors.black54),
+                    '${total}쪽',
+                    style: const TextStyle(fontSize: 11, color: Colors.black54),
                   ),
-                  const SizedBox(height: 12),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
+                  const SizedBox(height: 8),
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 4,
+                    runSpacing: 4,
                     children: [
-                      _VoiceBadge(
+                      _MiniVoiceBadge(
                         role: VoiceRole.mom,
                         count: momCount,
                         total: total,
                       ),
-                      const SizedBox(width: 8),
-                      _VoiceBadge(
+                      _MiniVoiceBadge(
                         role: VoiceRole.dad,
                         count: dadCount,
                         total: total,
@@ -235,12 +296,12 @@ class _BookCard extends StatelessWidget {
   }
 }
 
-class _VoiceBadge extends StatelessWidget {
+class _MiniVoiceBadge extends StatelessWidget {
   final VoiceRole role;
   final int count;
   final int total;
 
-  const _VoiceBadge({
+  const _MiniVoiceBadge({
     required this.role,
     required this.count,
     required this.total,
@@ -249,20 +310,20 @@ class _VoiceBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.85),
+        color: Colors.white.withOpacity(0.88),
         borderRadius: BorderRadius.circular(999),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(role.icon, size: 14, color: role.color),
-          const SizedBox(width: 4),
+          Icon(role.icon, size: 11, color: role.color),
+          const SizedBox(width: 2),
           Text(
             '${role.label} $count/$total',
             style: TextStyle(
-              fontSize: 12,
+              fontSize: 10,
               fontWeight: FontWeight.w600,
               color: role.color,
             ),

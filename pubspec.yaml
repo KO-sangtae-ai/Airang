@@ -1,7 +1,7 @@
 name: parent_storybook_app
-description: 3세 이하 유아를 위한 엄마·아빠 목소리 & AI 기본 음성 동화책 앱 (v3 - 동화 추가 기능)
+description: 3세 이하 유아를 위한 엄마·아빠 목소리 & AI 기본 음성 동화책 앱 (v4 - 검색 & 작은 카드)
 publish_to: 'none'
-version: 3.0.0+3
+version: 4.0.0+4
 
 environment:
   sdk: '>=3.5.0 <4.0.0'
