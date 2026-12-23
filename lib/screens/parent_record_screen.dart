@@ -1,4 +1,3 @@
-
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -235,6 +234,42 @@ class _ParentRecordScreenState extends State<ParentRecordScreen> {
     await _loadBooksAndCounts();
   }
 
+  Future<void> _renameBook(StoryBook book) async {
+    final controller = TextEditingController(text: book.title);
+    final newTitle = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('동화 제목 수정'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: '새 제목',
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('취소'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+            child: const Text('저장'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+
+    if (newTitle != null && newTitle.isNotEmpty) {
+      await widget.bookStorageService.renameCustomBook(book.id, newTitle);
+      await _loadBooksAndCounts();
+    }
+  }
+
   Future<void> _confirmDeleteBook(StoryBook book) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -264,7 +299,11 @@ class _ParentRecordScreenState extends State<ParentRecordScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('부모 메뉴'),
+        titleSpacing: 0,
+        title: const Text(
+          '부모 메뉴',
+          style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+        ),
         backgroundColor: Colors.transparent,
         actions: [
           IconButton(
@@ -281,14 +320,12 @@ class _ParentRecordScreenState extends State<ParentRecordScreen> {
             icon: const Icon(Icons.save_alt_rounded),
             tooltip: '백업 · 복원',
           ),
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: FilledButton.tonalIcon(
-              onPressed: _openAddBook,
-              icon: const Icon(Icons.add_rounded, size: 18),
-              label: const Text('동화 추가'),
-            ),
+          IconButton.filledTonal(
+            onPressed: _openAddBook,
+            icon: const Icon(Icons.add_rounded),
+            tooltip: '동화 추가',
           ),
+          const SizedBox(width: 8),
         ],
       ),
       body: ListView(
@@ -320,7 +357,7 @@ class _ParentRecordScreenState extends State<ParentRecordScreen> {
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
               ),
               subtitle: const Text(
-                '엄마·아빠 10초 샘플 녹음 & AI 서버 주소 설정',
+                '10초 샘플 녹음 · AI 서버 주소 설정',
                 style: TextStyle(fontSize: 12, color: Colors.black54),
               ),
               trailing: const Icon(
@@ -417,7 +454,16 @@ class _ParentRecordScreenState extends State<ParentRecordScreen> {
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (book.isCustom)
+            if (book.isCustom) ...[
+              IconButton(
+                onPressed: () => _renameBook(book),
+                icon: const Icon(
+                  Icons.edit_outlined,
+                  color: Colors.black54,
+                  size: 20,
+                ),
+                tooltip: '제목 수정',
+              ),
               IconButton(
                 onPressed: () => _confirmDeleteBook(book),
                 icon: const Icon(
@@ -427,6 +473,7 @@ class _ParentRecordScreenState extends State<ParentRecordScreen> {
                 ),
                 tooltip: '삭제',
               ),
+            ],
             const Icon(
               Icons.chevron_right_rounded,
               color: Colors.black45,
