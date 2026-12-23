@@ -1,3 +1,4 @@
+```dart
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -6,10 +7,12 @@ import 'package:flutter/services.dart';
 import '../models/storybook.dart';
 import '../services/audio_service.dart';
 import '../services/book_storage_service.dart';
+import '../services/voice_clone_service.dart';
 import 'add_book_screen.dart';
 import 'owner_key_screen.dart';
+import 'voice_clone_setup_screen.dart';
 
-/// 부모 메뉴 1단계: 세로 목록으로 동화책을 선택하고 백업/복원을 관리하는 화면
+/// 부모 메뉴 1단계: 세로 목록으로 동화책을 선택하고 AI 샘플·백업·인증키를 관리하는 화면
 class ParentRecordScreen extends StatefulWidget {
   final AudioService audioService;
   final BookStorageService bookStorageService;
@@ -25,6 +28,7 @@ class ParentRecordScreen extends StatefulWidget {
 }
 
 class _ParentRecordScreenState extends State<ParentRecordScreen> {
+  final VoiceCloneService _voiceCloneService = VoiceCloneService();
   List<StoryBook> _books = [];
   final Map<String, Map<VoiceRole, int>> _counts = {};
 
@@ -73,6 +77,17 @@ class _ParentRecordScreenState extends State<ParentRecordScreen> {
     if (added == true) {
       await _loadBooksAndCounts();
     }
+  }
+
+  Future<void> _openVoiceCloneSetup() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => VoiceCloneSetupScreen(
+          audioService: widget.audioService,
+          voiceCloneService: _voiceCloneService,
+        ),
+      ),
+    );
   }
 
   Future<void> _openBackupDialog() async {
@@ -177,7 +192,7 @@ class _ParentRecordScreenState extends State<ParentRecordScreen> {
                               ),
                             ),
                           );
-                        } catch (e) {
+                        } catch (_) {
                           if (!mounted) return;
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
@@ -213,6 +228,7 @@ class _ParentRecordScreenState extends State<ParentRecordScreen> {
         builder: (_) => ParentBookRecordScreen(
           book: book,
           audioService: widget.audioService,
+          voiceCloneService: _voiceCloneService,
         ),
       ),
     );
@@ -248,7 +264,7 @@ class _ParentRecordScreenState extends State<ParentRecordScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('부모 메뉴 · 동화 목록'),
+        title: const Text('부모 메뉴'),
         backgroundColor: Colors.transparent,
         actions: [
           IconButton(
@@ -269,111 +285,155 @@ class _ParentRecordScreenState extends State<ParentRecordScreen> {
             padding: const EdgeInsets.only(right: 12),
             child: FilledButton.tonalIcon(
               onPressed: _openAddBook,
-              icon: const Icon(Icons.add_rounded),
+              icon: const Icon(Icons.add_rounded, size: 18),
               label: const Text('동화 추가'),
             ),
           ),
         ],
       ),
-      body: _books.isEmpty
-          ? const Center(child: Text('동화책이 없습니다.'))
-          : ListView.separated(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-              itemCount: _books.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 10),
-              itemBuilder: (context, index) {
-                final book = _books[index];
-                final total = book.pages.length;
-                final momCount = _counts[book.id]?[VoiceRole.mom] ?? 0;
-                final dadCount = _counts[book.id]?[VoiceRole.dad] ?? 0;
-
-                return Card(
-                  elevation: 0,
-                  color: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: ListTile(
-                    onTap: () => _openBookRecorder(book),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 8,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    leading: Container(
-                      width: 52,
-                      height: 52,
-                      decoration: BoxDecoration(
-                        color: book.coverColor,
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        book.coverEmoji,
-                        style: const TextStyle(fontSize: 28),
-                      ),
-                    ),
-                    title: Text(
-                      book.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    subtitle: Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(
-                            '$total쪽',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: Colors.black54,
-                            ),
-                          ),
-                          _CountChip(
-                            role: VoiceRole.mom,
-                            count: momCount,
-                            total: total,
-                          ),
-                          _CountChip(
-                            role: VoiceRole.dad,
-                            count: dadCount,
-                            total: total,
-                          ),
-                        ],
-                      ),
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (book.isCustom)
-                          IconButton(
-                            onPressed: () => _confirmDeleteBook(book),
-                            icon: const Icon(
-                              Icons.delete_outline_rounded,
-                              color: Colors.redAccent,
-                              size: 20,
-                            ),
-                            tooltip: '삭제',
-                          ),
-                        const Icon(
-                          Icons.chevron_right_rounded,
-                          color: Colors.black45,
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        children: [
+          // 목록 맨 위: 눈에 확 띄는 AI 목소리 샘플(10초) 설정 카드
+          Card(
+            elevation: 0,
+            color: const Color(0xFFFFF3E0),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
             ),
+            child: ListTile(
+              onTap: _openVoiceCloneSetup,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 8,
+              ),
+              leading: const CircleAvatar(
+                backgroundColor: Color(0xFFFF7043),
+                foregroundColor: Colors.white,
+                child: Icon(Icons.record_voice_over_rounded),
+              ),
+              title: const Text(
+                'AI 목소리 샘플 (10초) 등록',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+              ),
+              subtitle: const Text(
+                '엄마·아빠 10초 샘플 녹음 & AI 서버 주소 설정',
+                style: TextStyle(fontSize: 12, color: Colors.black54),
+              ),
+              trailing: const Icon(
+                Icons.chevron_right_rounded,
+                color: Colors.black45,
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          if (_books.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(top: 40),
+              child: Center(child: Text('동화책이 없습니다.')),
+            )
+          else
+            for (final book in _books) ...[
+              _buildBookTile(book),
+              const SizedBox(height: 10),
+            ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBookTile(StoryBook book) {
+    final total = book.pages.length;
+    final momCount = _counts[book.id]?[VoiceRole.mom] ?? 0;
+    final dadCount = _counts[book.id]?[VoiceRole.dad] ?? 0;
+
+    return Card(
+      elevation: 0,
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: ListTile(
+        onTap: () => _openBookRecorder(book),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: 8,
+        ),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+        ),
+        leading: Container(
+          width: 52,
+          height: 52,
+          decoration: BoxDecoration(
+            color: book.coverColor,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            book.coverEmoji,
+            style: const TextStyle(fontSize: 28),
+          ),
+        ),
+        title: Text(
+          book.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                '$total쪽',
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: Colors.black54,
+                ),
+              ),
+              _CountChip(
+                role: VoiceRole.mom,
+                count: momCount,
+                total: total,
+              ),
+              _CountChip(
+                role: VoiceRole.dad,
+                count: dadCount,
+                total: total,
+              ),
+            ],
+          ),
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (book.isCustom)
+              IconButton(
+                onPressed: () => _confirmDeleteBook(book),
+                icon: const Icon(
+                  Icons.delete_outline_rounded,
+                  color: Colors.redAccent,
+                  size: 20,
+                ),
+                tooltip: '삭제',
+              ),
+            const Icon(
+              Icons.chevron_right_rounded,
+              color: Colors.black45,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -409,15 +469,17 @@ class _CountChip extends StatelessWidget {
   }
 }
 
-/// 부모 메뉴 2단계: 선택한 동화책의 페이지별 엄마·아빠 녹음 화면
+/// 부모 메뉴 2단계: 선택한 동화책의 페이지별 엄마·아빠 녹음 및 AI 전체생성 화면
 class ParentBookRecordScreen extends StatefulWidget {
   final StoryBook book;
   final AudioService audioService;
+  final VoiceCloneService voiceCloneService;
 
   const ParentBookRecordScreen({
     super.key,
     required this.book,
     required this.audioService,
+    required this.voiceCloneService,
   });
 
   @override
@@ -431,6 +493,8 @@ class _ParentBookRecordScreenState extends State<ParentBookRecordScreen> {
   Timer? _recordTimer;
 
   final Map<String, bool> _existsMap = {};
+  bool _cloning = false;
+  String _cloneStatus = '';
 
   String _key(int pageIndex, VoiceRole role) =>
       '${widget.book.id}_${pageIndex}_${role.fileKey}';
@@ -439,6 +503,50 @@ class _ParentBookRecordScreenState extends State<ParentBookRecordScreen> {
   void initState() {
     super.initState();
     _refreshStatus();
+  }
+
+  Future<void> _generateAllWithAi(VoiceRole role) async {
+    if (_cloning) return;
+    setState(() {
+      _cloning = true;
+      _cloneStatus = '${role.label} AI 음성 준비 중...';
+    });
+
+    try {
+      final pages = widget.book.pages;
+      for (var i = 0; i < pages.length; i++) {
+        if (!mounted) return;
+        setState(() {
+          _cloneStatus = '${role.label} AI 음성 생성 중 (${i + 1}/${pages.length})...';
+        });
+        await widget.voiceCloneService.clonePage(
+          audioService: widget.audioService,
+          bookId: widget.book.id,
+          pageIndex: pages[i].index,
+          text: pages[i].text,
+          role: role,
+        );
+      }
+      await _refreshStatus();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${role.label} AI 동화 음성 ${pages.length}쪽을 모두 생성했어요!'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('생성 실패: $e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _cloning = false;
+          _cloneStatus = '';
+        });
+      }
+    }
   }
 
   Future<void> _refreshStatus() async {
@@ -563,73 +671,127 @@ class _ParentBookRecordScreenState extends State<ParentBookRecordScreen> {
         title: Text('${book.coverEmoji} ${book.title}'),
         backgroundColor: Colors.transparent,
       ),
-      body: ListView.separated(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-        itemCount: book.pages.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 12),
-        itemBuilder: (context, index) {
-          final page = book.pages[index];
-          return Card(
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(24),
-            ),
-            color: Colors.white,
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        onPressed: _cloning
+                            ? null
+                            : () => _generateAllWithAi(VoiceRole.mom),
+                        icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+                        label: const Text('엄마 AI 전체생성'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        onPressed: _cloning
+                            ? null
+                            : () => _generateAllWithAi(VoiceRole.dad),
+                        icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+                        label: const Text('아빠 AI 전체생성'),
+                      ),
+                    ),
+                  ],
+                ),
+                if (_cloning) ...[
+                  const SizedBox(height: 8),
                   Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
                     children: [
+                      const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      const SizedBox(width: 8),
                       Text(
-                        page.illustrationEmoji,
-                        style: const TextStyle(fontSize: 34),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${index + 1}페이지',
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.black54,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              page.text,
-                              style: const TextStyle(
-                                fontSize: 16,
-                                height: 1.4,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _buildRoleControl(page, VoiceRole.mom),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _buildRoleControl(page, VoiceRole.dad),
+                        _cloneStatus,
+                        style: const TextStyle(fontSize: 12),
                       ),
                     ],
                   ),
                 ],
-              ),
+              ],
             ),
-          );
-        },
+          ),
+          Expanded(
+            child: ListView.separated(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+              itemCount: book.pages.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 12),
+              itemBuilder: (context, index) {
+                final page = book.pages[index];
+                return Card(
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(24),
+                  ),
+                  color: Colors.white,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              page.illustrationEmoji,
+                              style: const TextStyle(fontSize: 34),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${index + 1}페이지',
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.black54,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    page.text,
+                                    style: const TextStyle(
+                                      fontSize: 16,
+                                      height: 1.4,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _buildRoleControl(page, VoiceRole.mom),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: _buildRoleControl(page, VoiceRole.dad),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -714,3 +876,4 @@ class _ParentBookRecordScreenState extends State<ParentBookRecordScreen> {
     );
   }
 }
+```
