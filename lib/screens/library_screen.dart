@@ -21,12 +21,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   List<StoryBook> _books = [];
   String _searchQuery = '';
+  StoryLength? _lengthFilter; // null = 전체
   final Map<String, Map<VoiceRole, int>> _recordingCounts = {};
 
   List<StoryBook> get _filteredBooks {
     final query = _searchQuery.trim().toLowerCase();
-    if (query.isEmpty) return _books;
     return _books.where((book) {
+      if (_lengthFilter != null && book.length != _lengthFilter) {
+        return false;
+      }
+      if (query.isEmpty) return true;
       return book.title.toLowerCase().contains(query) ||
           book.subtitle.toLowerCase().contains(query);
     }).toList();
@@ -162,21 +166,46 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ),
                 ),
               ),
-              const SizedBox(height: 12),
-              Text(
-                _searchQuery.trim().isEmpty
-                    ? '전체 동화책 ${books.length}권'
-                    : '검색 결과 ${books.length}권',
-                style: const TextStyle(fontSize: 13, color: Colors.black54),
+              const SizedBox(height: 10),
+              // 전체 / 단편 / 장편 필터
+              Row(
+                children: [
+                  ChoiceChip(
+                    selected: _lengthFilter == null,
+                    label: const Text('전체'),
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) => setState(() => _lengthFilter = null),
+                  ),
+                  const SizedBox(width: 6),
+                  for (final len in StoryLength.values) ...[
+                    ChoiceChip(
+                      selected: _lengthFilter == len,
+                      label: Text(len.label),
+                      selectedColor: len.color,
+                      labelStyle: TextStyle(
+                        color: _lengthFilter == len ? Colors.white : len.color,
+                        fontWeight: FontWeight.bold,
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) => setState(() => _lengthFilter = len),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  const Spacer(),
+                  Text(
+                    '${books.length}권',
+                    style: const TextStyle(fontSize: 13, color: Colors.black54),
+                  ),
+                ],
               ),
               const SizedBox(height: 10),
-              // 작은 사이즈 동화책 카드 그리드
+              // 동화책 카드 그리드
               Expanded(
                 child: books.isEmpty
-                    ? Center(
+                    ? const Center(
                         child: Text(
-                          '"${_searchQuery.trim()}" 검색 결과가 없어요.',
-                          style: const TextStyle(
+                          '조건에 맞는 동화책이 없어요.',
+                          style: TextStyle(
                             fontSize: 15,
                             color: Colors.black54,
                           ),
@@ -189,7 +218,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           maxCrossAxisExtent: 190,
                           crossAxisSpacing: 12,
                           mainAxisSpacing: 12,
-                          childAspectRatio: 0.88,
+                          childAspectRatio: 0.85,
                         ),
                         itemBuilder: (context, index) {
                           final book = books[index];
@@ -242,11 +271,34 @@ class _CompactBookCard extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: book.length.color,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      book.length.label,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
               Expanded(
                 child: Center(
                   child: Text(
                     book.coverEmoji,
-                    style: const TextStyle(fontSize: 44),
+                    style: const TextStyle(fontSize: 42),
                   ),
                 ),
               ),
@@ -265,10 +317,10 @@ class _CompactBookCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '${total}쪽',
+                    '$total쪽',
                     style: const TextStyle(fontSize: 11, color: Colors.black54),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
                   Wrap(
                     alignment: WrapAlignment.center,
                     spacing: 4,
