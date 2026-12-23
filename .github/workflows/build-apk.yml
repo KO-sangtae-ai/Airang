@@ -1,0 +1,65 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Generate Android scaffolding if missing
+        run: |
+          if [ ! -f "android/settings.gradle" ] && [ ! -f "android/settings.gradle.kts" ]; then
+            cp lib/main.dart /tmp/main.dart
+            cp pubspec.yaml /tmp/pubspec.yaml
+            cp analysis_options.yaml /tmp/analysis_options.yaml
+            cp android/app/src/main/AndroidManifest.xml /tmp/AndroidManifest.xml
+
+            flutter create --platforms=android --org com.example --project-name parent_storybook_app .
+
+            cp /tmp/main.dart lib/main.dart
+            cp /tmp/pubspec.yaml pubspec.yaml
+            cp /tmp/analysis_options.yaml analysis_options.yaml
+            cp /tmp/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          fi
+
+      - name: Ensure minimum Android SDK >= 23
+        run: |
+          if [ -f "android/app/build.gradle.kts" ]; then
+            sed -i -E 's/minSdk = flutter\.minSdkVersion/minSdk = 23/g' android/app/build.gradle.kts
+            sed -i -E 's/minSdk = (1[0-9]|2[0-2])/minSdk = 23/g' android/app/build.gradle.kts
+          elif [ -f "android/app/build.gradle" ]; then
+            sed -i -E 's/minSdkVersion flutter\.minSdkVersion/minSdkVersion 23/g' android/app/build.gradle
+            sed -i -E 's/minSdk flutter\.minSdkVersion/minSdk 23/g' android/app/build.gradle
+            sed -i -E 's/minSdkVersion (1[0-9]|2[0-2])/minSdkVersion 23/g' android/app/build.gradle
+          fi
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Android APK
+        run: flutter build apk --release
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: parent-storybook-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
