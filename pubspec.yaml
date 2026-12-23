@@ -1,10 +1,10 @@
 name: parent_storybook_app
-description: 3세 이하 유아를 위한 엄마·아빠 목소리 동화책 읽어주기 앱 (MVP)
+description: 3세 이하 유아를 위한 엄마·아빠 목소리 & AI 기본 음성 동화책 앱 (v2)
 publish_to: 'none'
-version: 1.0.0+1
+version: 2.0.0+2
 
 environment:
-  sdk: '>=3.3.0 <4.0.0'
+  sdk: '>=3.5.0 <4.0.0'
 
 dependencies:
   flutter:
@@ -12,6 +12,7 @@ dependencies:
   cupertino_icons: ^1.0.8
   record: ^6.2.1
   just_audio: ^0.9.40
+  flutter_tts: ^4.2.5
   path_provider: ^2.1.4
   permission_handler: ^11.3.1
   wakelock_plus: ^1.2.8

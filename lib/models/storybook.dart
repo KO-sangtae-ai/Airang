@@ -43,6 +43,67 @@ enum VoiceRole {
   }
 }
 
+/// 동화 읽기 화면에서 선택할 수 있는 4가지 음성 모드
+enum ReaderVoice {
+  aiFemale,
+  aiMale,
+  mom,
+  dad;
+
+  String get label {
+    switch (this) {
+      case ReaderVoice.aiFemale:
+        return 'AI 여자';
+      case ReaderVoice.aiMale:
+        return 'AI 남자';
+      case ReaderVoice.mom:
+        return '엄마';
+      case ReaderVoice.dad:
+        return '아빠';
+    }
+  }
+
+  bool get isAi => this == ReaderVoice.aiFemale || this == ReaderVoice.aiMale;
+
+  VoiceRole? get recordedRole {
+    switch (this) {
+      case ReaderVoice.mom:
+        return VoiceRole.mom;
+      case ReaderVoice.dad:
+        return VoiceRole.dad;
+      case ReaderVoice.aiFemale:
+      case ReaderVoice.aiMale:
+        return null;
+    }
+  }
+
+  Color get color {
+    switch (this) {
+      case ReaderVoice.aiFemale:
+        return const Color(0xFF8E24AA);
+      case ReaderVoice.aiMale:
+        return const Color(0xFF00897B);
+      case ReaderVoice.mom:
+        return const Color(0xFFE91E63);
+      case ReaderVoice.dad:
+        return const Color(0xFF1E88E5);
+    }
+  }
+
+  IconData get icon {
+    switch (this) {
+      case ReaderVoice.aiFemale:
+        return Icons.record_voice_over_rounded;
+      case ReaderVoice.aiMale:
+        return Icons.spatial_audio_off_rounded;
+      case ReaderVoice.mom:
+        return Icons.face_3_rounded;
+      case ReaderVoice.dad:
+        return Icons.face_rounded;
+    }
+  }
+}
+
 class StoryPage {
   final int index;
   final String text;

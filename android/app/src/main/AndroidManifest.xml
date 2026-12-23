@@ -2,6 +2,13 @@
     <!-- 부모 목소리 녹음을 위한 마이크 권한 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- Android 11+ 기기 내 무료 TTS 엔진 검색 허용 -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
     <application
         android:label="엄마아빠 동화"
         android:name="${applicationName}"

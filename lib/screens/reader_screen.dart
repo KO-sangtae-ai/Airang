@@ -3,6 +3,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../models/storybook.dart';
 import '../services/audio_service.dart';
+import '../services/tts_service.dart';
 
 class ReaderScreen extends StatefulWidget {
   final StoryBook book;
@@ -20,12 +21,14 @@ class ReaderScreen extends StatefulWidget {
 
 class _ReaderScreenState extends State<ReaderScreen> {
   late final PageController _pageController;
+  final TtsService _ttsService = TtsService();
+
   int _currentPage = 0;
-  VoiceRole _selectedRole = VoiceRole.mom;
+  ReaderVoice _selectedVoice = ReaderVoice.aiFemale;
   bool _autoPlay = true;
   bool _bedtimeDim = false;
   bool _isPlaying = false;
-  bool _hasCurrentAudio = false;
+  bool _hasCurrentAudio = true;
 
   @override
   void initState() {
@@ -35,11 +38,26 @@ class _ReaderScreenState extends State<ReaderScreen> {
     _prepareAndPlayPage();
   }
 
+  Future<void> _stopAll() async {
+    await widget.audioService.stopPlayback();
+    await _ttsService.stop();
+  }
+
   Future<void> _prepareAndPlayPage() async {
+    if (_selectedVoice.isAi) {
+      if (!mounted) return;
+      setState(() {
+        _hasCurrentAudio = true;
+      });
+      await _playCurrentPage();
+      return;
+    }
+
+    final role = _selectedVoice.recordedRole!;
     final hasAudio = await widget.audioService.hasRecording(
       widget.book.id,
       _currentPage,
-      _selectedRole,
+      role,
     );
     if (!mounted) return;
     setState(() {
@@ -53,11 +71,36 @@ class _ReaderScreenState extends State<ReaderScreen> {
   }
 
   Future<void> _playCurrentPage() async {
+    await _stopAll();
+    if (!mounted) return;
+
+    final page = widget.book.pages[_currentPage];
+
+    if (_selectedVoice.isAi) {
+      setState(() {
+        _isPlaying = true;
+        _hasCurrentAudio = true;
+      });
+      await _ttsService.speak(
+        page.text,
+        female: _selectedVoice == ReaderVoice.aiFemale,
+        onCompleted: () {
+          if (!mounted) return;
+          setState(() => _isPlaying = false);
+          if (_autoPlay && _currentPage < widget.book.pages.length - 1) {
+            _goToPage(_currentPage + 1);
+          }
+        },
+      );
+      return;
+    }
+
+    final role = _selectedVoice.recordedRole!;
     setState(() => _isPlaying = true);
     final started = await widget.audioService.playRecording(
       widget.book.id,
       _currentPage,
-      _selectedRole,
+      role,
       onCompleted: () {
         if (!mounted) return;
         setState(() => _isPlaying = false);
@@ -77,7 +120,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   Future<void> _goToPage(int index) async {
     if (index < 0 || index >= widget.book.pages.length) return;
-    await widget.audioService.stopPlayback();
+    await _stopAll();
     await _pageController.animateToPage(
       index,
       duration: const Duration(milliseconds: 350),
@@ -85,19 +128,20 @@ class _ReaderScreenState extends State<ReaderScreen> {
     );
   }
 
-  Future<void> _switchVoice(VoiceRole role) async {
-    if (_selectedRole == role) {
+  Future<void> _switchVoice(ReaderVoice voice) async {
+    if (_selectedVoice == voice) {
       await _playCurrentPage();
       return;
     }
-    await widget.audioService.stopPlayback();
-    setState(() => _selectedRole = role);
+    await _stopAll();
+    setState(() => _selectedVoice = voice);
     await _prepareAndPlayPage();
   }
 
   @override
   void dispose() {
-    widget.audioService.stopPlayback();
+    _stopAll();
+    _ttsService.dispose();
     WakelockPlus.disable();
     _pageController.dispose();
     super.dispose();
@@ -124,20 +168,24 @@ class _ReaderScreenState extends State<ReaderScreen> {
                         onPressed: () => Navigator.of(context).pop(),
                         icon: const Icon(Icons.arrow_back_rounded),
                       ),
-                      const SizedBox(width: 10),
-                      // 엄마 / 아빠 목소리 전환
-                      _VoiceToggleChip(
-                        role: VoiceRole.mom,
-                        selected: _selectedRole == VoiceRole.mom,
-                        onTap: () => _switchVoice(VoiceRole.mom),
-                      ),
                       const SizedBox(width: 8),
-                      _VoiceToggleChip(
-                        role: VoiceRole.dad,
-                        selected: _selectedRole == VoiceRole.dad,
-                        onTap: () => _switchVoice(VoiceRole.dad),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              for (final voice in ReaderVoice.values) ...[
+                                _VoiceToggleChip(
+                                  voice: voice,
+                                  selected: _selectedVoice == voice,
+                                  onTap: () => _switchVoice(voice),
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                            ],
+                          ),
+                        ),
                       ),
-                      const Spacer(),
                       // 자동 넘김 토글
                       IconButton.filledTonal(
                         tooltip: '자동 넘김',
@@ -149,7 +197,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                               : Icons.pause_circle_outline_rounded,
                         ),
                       ),
-                      const SizedBox(width: 6),
+                      const SizedBox(width: 4),
                       // 잠자리 화면 어둡게 토글
                       IconButton.filledTonal(
                         tooltip: '잠자리 어둡게',
@@ -192,7 +240,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                                 width: 190,
                                 height: 190,
                                 decoration: BoxDecoration(
-                                  color: Colors.white.withOpacity( 0.72),
+                                  color: Colors.white.withOpacity(0.72),
                                   shape: BoxShape.circle,
                                 ),
                                 alignment: Alignment.center,
@@ -220,11 +268,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
                                     vertical: 6,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: Colors.white.withOpacity( 0.8),
+                                    color: Colors.white.withOpacity(0.8),
                                     borderRadius: BorderRadius.circular(999),
                                   ),
                                   child: Text(
-                                    '아직 ${_selectedRole.label} 목소리가 없어요. 부모 녹음에서 추가해 주세요.',
+                                    '아직 ${_selectedVoice.label} 목소리가 없어요. 부모 녹음에서 추가하거나 AI 음성을 선택해 주세요.',
+                                    textAlign: TextAlign.center,
                                     style: const TextStyle(
                                       fontSize: 13,
                                       color: Colors.black54,
@@ -283,7 +332,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
               child: GestureDetector(
                 onTap: () => setState(() => _bedtimeDim = false),
                 child: Container(
-                  color: Colors.black.withOpacity( 0.72),
+                  color: Colors.black.withOpacity(0.72),
                   alignment: Alignment.center,
                   child: const Column(
                     mainAxisSize: MainAxisSize.min,
@@ -307,12 +356,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
 }
 
 class _VoiceToggleChip extends StatelessWidget {
-  final VoiceRole role;
+  final ReaderVoice voice;
   final bool selected;
   final VoidCallback onTap;
 
   const _VoiceToggleChip({
-    required this.role,
+    required this.voice,
     required this.selected,
     required this.onTap,
   });
@@ -323,17 +372,19 @@ class _VoiceToggleChip extends StatelessWidget {
       selected: selected,
       onSelected: (_) => onTap(),
       avatar: Icon(
-        role.icon,
-        size: 18,
-        color: selected ? Colors.white : role.color,
+        voice.icon,
+        size: 16,
+        color: selected ? Colors.white : voice.color,
       ),
-      label: Text(role.label),
-      selectedColor: role.color,
-      backgroundColor: Colors.white.withOpacity( 0.85),
+      label: Text(voice.label),
+      selectedColor: voice.color,
+      backgroundColor: Colors.white.withOpacity(0.85),
       labelStyle: TextStyle(
-        color: selected ? Colors.white : role.color,
+        color: selected ? Colors.white : voice.color,
         fontWeight: FontWeight.bold,
+        fontSize: 13,
       ),
+      visualDensity: VisualDensity.compact,
     );
   }
 }
