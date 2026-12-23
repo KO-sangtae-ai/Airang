@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
-import '../data/sample_books.dart';
 import '../models/storybook.dart';
 import '../services/audio_service.dart';
+import '../services/book_storage_service.dart';
 import '../widgets/parent_gate_dialog.dart';
 import 'parent_record_screen.dart';
 import 'reader_screen.dart';
@@ -16,16 +16,22 @@ class LibraryScreen extends StatefulWidget {
 
 class _LibraryScreenState extends State<LibraryScreen> {
   final AudioService _audioService = AudioService();
+  final BookStorageService _bookStorageService = BookStorageService();
+
+  List<StoryBook> _books = [];
   final Map<String, Map<VoiceRole, int>> _recordingCounts = {};
 
   @override
   void initState() {
     super.initState();
-    _loadCounts();
+    _reloadBooksAndCounts();
   }
 
-  Future<void> _loadCounts() async {
-    for (final book in sampleBooks) {
+  Future<void> _reloadBooksAndCounts() async {
+    final loadedBooks = await _bookStorageService.loadAllBooks();
+    final counts = <String, Map<VoiceRole, int>>{};
+
+    for (final book in loadedBooks) {
       final momCount = await _audioService.countRecordings(
         book.id,
         book.pages.length,
@@ -36,13 +42,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
         book.pages.length,
         VoiceRole.dad,
       );
-      _recordingCounts[book.id] = {
+      counts[book.id] = {
         VoiceRole.mom: momCount,
         VoiceRole.dad: dadCount,
       };
     }
+
     if (mounted) {
-      setState(() {});
+      setState(() {
+        _books = loadedBooks;
+        _recordingCounts
+          ..clear()
+          ..addAll(counts);
+      });
     }
   }
 
@@ -52,10 +64,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => ParentRecordScreen(audioService: _audioService),
+        builder: (_) => ParentRecordScreen(
+          audioService: _audioService,
+          bookStorageService: _bookStorageService,
+        ),
       ),
     );
-    await _loadCounts();
+    await _reloadBooksAndCounts();
   }
 
   Future<void> _openBook(StoryBook book) async {
@@ -67,7 +82,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
       ),
     );
-    await _loadCounts();
+    await _reloadBooksAndCounts();
   }
 
   @override
@@ -91,8 +106,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
             padding: const EdgeInsets.only(right: 12),
             child: FilledButton.tonalIcon(
               onPressed: _openParentMode,
-              icon: const Icon(Icons.mic_rounded),
-              label: const Text('부모 녹음'),
+              icon: const Icon(Icons.settings_rounded),
+              label: const Text('부모 메뉴'),
             ),
           ),
         ],
@@ -110,7 +125,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               const SizedBox(height: 16),
               Expanded(
                 child: GridView.builder(
-                  itemCount: sampleBooks.length,
+                  itemCount: _books.length,
                   gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                     maxCrossAxisExtent: 340,
                     crossAxisSpacing: 16,
@@ -118,7 +133,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     childAspectRatio: 0.95,
                   ),
                   itemBuilder: (context, index) {
-                    final book = sampleBooks[index];
+                    final book = _books[index];
                     final counts = _recordingCounts[book.id] ?? {};
                     final momCount = counts[VoiceRole.mom] ?? 0;
                     final dadCount = counts[VoiceRole.dad] ?? 0;
@@ -181,6 +196,8 @@ class _BookCard extends StatelessWidget {
                   Text(
                     book.title,
                     textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: 20,
                       fontWeight: FontWeight.bold,
@@ -234,7 +251,7 @@ class _VoiceBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity( 0.85),
+        color: Colors.white.withOpacity(0.85),
         borderRadius: BorderRadius.circular(999),
       ),
       child: Row(

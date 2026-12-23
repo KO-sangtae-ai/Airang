@@ -120,6 +120,24 @@ class StoryPage {
     required this.accentColor,
     this.imageAssetPath,
   });
+
+  Map<String, dynamic> toJson() => {
+        'index': index,
+        'text': text,
+        'illustrationEmoji': illustrationEmoji,
+        'backgroundColor': backgroundColor.value,
+        'accentColor': accentColor.value,
+        'imageAssetPath': imageAssetPath,
+      };
+
+  factory StoryPage.fromJson(Map<String, dynamic> json) => StoryPage(
+        index: (json['index'] as num).toInt(),
+        text: json['text'] as String,
+        illustrationEmoji: (json['illustrationEmoji'] as String?) ?? '📖',
+        backgroundColor: Color((json['backgroundColor'] as num).toInt()),
+        accentColor: Color((json['accentColor'] as num).toInt()),
+        imageAssetPath: json['imageAssetPath'] as String?,
+      );
 }
 
 class StoryBook {
@@ -129,6 +147,7 @@ class StoryBook {
   final String coverEmoji;
   final Color coverColor;
   final List<StoryPage> pages;
+  final bool isCustom;
 
   const StoryBook({
     required this.id,
@@ -137,5 +156,28 @@ class StoryBook {
     required this.coverEmoji,
     required this.coverColor,
     required this.pages,
+    this.isCustom = false,
   });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'subtitle': subtitle,
+        'coverEmoji': coverEmoji,
+        'coverColor': coverColor.value,
+        'pages': pages.map((p) => p.toJson()).toList(),
+        'isCustom': isCustom,
+      };
+
+  factory StoryBook.fromJson(Map<String, dynamic> json) => StoryBook(
+        id: json['id'] as String,
+        title: json['title'] as String,
+        subtitle: (json['subtitle'] as String?) ?? '',
+        coverEmoji: (json['coverEmoji'] as String?) ?? '📘',
+        coverColor: Color((json['coverColor'] as num).toInt()),
+        pages: (json['pages'] as List<dynamic>)
+            .map((e) => StoryPage.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        isCustom: (json['isCustom'] as bool?) ?? true,
+      );
 }
