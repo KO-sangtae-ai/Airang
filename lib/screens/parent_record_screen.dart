@@ -7,6 +7,7 @@ import '../services/audio_service.dart';
 import '../services/book_storage_service.dart';
 import 'add_book_screen.dart';
 
+/// 부모 메뉴 1단계: 가로 스크롤 대신 세로 목록으로 동화책을 선택하는 화면
 class ParentRecordScreen extends StatefulWidget {
   final AudioService audioService;
   final BookStorageService bookStorageService;
@@ -23,52 +24,37 @@ class ParentRecordScreen extends StatefulWidget {
 
 class _ParentRecordScreenState extends State<ParentRecordScreen> {
   List<StoryBook> _books = [];
-  int _selectedBookIndex = 0;
-  String? _activeRecordingKey;
-  String? _activePlayingKey;
-  int _recordSeconds = 0;
-  Timer? _recordTimer;
-
-  final Map<String, bool> _existsMap = {};
-
-  StoryBook? get _book =>
-      _books.isEmpty ? null : _books[_selectedBookIndex.clamp(0, _books.length - 1)];
-
-  String _key(String bookId, int pageIndex, VoiceRole role) =>
-      '${bookId}_${pageIndex}_${role.fileKey}';
+  final Map<String, Map<VoiceRole, int>> _counts = {};
 
   @override
   void initState() {
     super.initState();
-    _loadBooksAndStatus();
+    _loadBooksAndCounts();
   }
 
-  Future<void> _loadBooksAndStatus({bool selectLast = false}) async {
+  Future<void> _loadBooksAndCounts() async {
     final loaded = await widget.bookStorageService.loadAllBooks();
-    final map = <String, bool>{};
+    final map = <String, Map<VoiceRole, int>>{};
 
     for (final book in loaded) {
-      for (final page in book.pages) {
-        for (final role in VoiceRole.values) {
-          map[_key(book.id, page.index, role)] =
-              await widget.audioService.hasRecording(
-            book.id,
-            page.index,
-            role,
-          );
-        }
-      }
+      map[book.id] = {
+        VoiceRole.mom: await widget.audioService.countRecordings(
+          book.id,
+          book.pages.length,
+          VoiceRole.mom,
+        ),
+        VoiceRole.dad: await widget.audioService.countRecordings(
+          book.id,
+          book.pages.length,
+          VoiceRole.dad,
+        ),
+      };
     }
 
     if (!mounted) return;
     setState(() {
       _books = loaded;
-      if (selectLast && _books.isNotEmpty) {
-        _selectedBookIndex = _books.length - 1;
-      } else if (_selectedBookIndex >= _books.length) {
-        _selectedBookIndex = _books.isEmpty ? 0 : _books.length - 1;
-      }
-      _existsMap
+      _counts
         ..clear()
         ..addAll(map);
     });
@@ -83,8 +69,20 @@ class _ParentRecordScreenState extends State<ParentRecordScreen> {
       ),
     );
     if (added == true) {
-      await _loadBooksAndStatus(selectLast: true);
+      await _loadBooksAndCounts();
     }
+  }
+
+  Future<void> _openBookRecorder(StoryBook book) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ParentBookRecordScreen(
+          book: book,
+          audioService: widget.audioService,
+        ),
+      ),
+    );
+    await _loadBooksAndCounts();
   }
 
   Future<void> _confirmDeleteBook(StoryBook book) async {
@@ -108,20 +106,220 @@ class _ParentRecordScreenState extends State<ParentRecordScreen> {
 
     if (confirmed == true) {
       await widget.bookStorageService.deleteCustomBook(book.id);
-      await _loadBooksAndStatus();
+      await _loadBooksAndCounts();
     }
   }
 
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('부모 메뉴 · 동화 목록'),
+        backgroundColor: Colors.transparent,
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: FilledButton.tonalIcon(
+              onPressed: _openAddBook,
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('동화 추가'),
+            ),
+          ),
+        ],
+      ),
+      body: _books.isEmpty
+          ? const Center(child: Text('동화책이 없습니다.'))
+          : ListView.separated(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+              itemCount: _books.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 10),
+              itemBuilder: (context, index) {
+                final book = _books[index];
+                final total = book.pages.length;
+                final momCount = _counts[book.id]?[VoiceRole.mom] ?? 0;
+                final dadCount = _counts[book.id]?[VoiceRole.dad] ?? 0;
+
+                return Card(
+                  elevation: 0,
+                  color: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: ListTile(
+                    onTap: () => _openBookRecorder(book),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    leading: Container(
+                      width: 52,
+                      height: 52,
+                      decoration: BoxDecoration(
+                        color: book.coverColor,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        book.coverEmoji,
+                        style: const TextStyle(fontSize: 28),
+                      ),
+                    ),
+                    title: Text(
+                      book.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    subtitle: Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            '$total쪽',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Colors.black54,
+                            ),
+                          ),
+                          _CountChip(
+                            role: VoiceRole.mom,
+                            count: momCount,
+                            total: total,
+                          ),
+                          _CountChip(
+                            role: VoiceRole.dad,
+                            count: dadCount,
+                            total: total,
+                          ),
+                        ],
+                      ),
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (book.isCustom)
+                          IconButton(
+                            onPressed: () => _confirmDeleteBook(book),
+                            icon: const Icon(
+                              Icons.delete_outline_rounded,
+                              color: Colors.redAccent,
+                              size: 20,
+                            ),
+                            tooltip: '삭제',
+                          ),
+                        const Icon(
+                          Icons.chevron_right_rounded,
+                          color: Colors.black45,
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}
+
+class _CountChip extends StatelessWidget {
+  final VoiceRole role;
+  final int count;
+  final int total;
+
+  const _CountChip({
+    required this.role,
+    required this.count,
+    required this.total,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: role.lightColor,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        '${role.label} $count/$total',
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: role.color,
+        ),
+      ),
+    );
+  }
+}
+
+/// 부모 메뉴 2단계: 선택한 동화책의 페이지별 엄마·아빠 녹음 화면
+class ParentBookRecordScreen extends StatefulWidget {
+  final StoryBook book;
+  final AudioService audioService;
+
+  const ParentBookRecordScreen({
+    super.key,
+    required this.book,
+    required this.audioService,
+  });
+
+  @override
+  State<ParentBookRecordScreen> createState() => _ParentBookRecordScreenState();
+}
+
+class _ParentBookRecordScreenState extends State<ParentBookRecordScreen> {
+  String? _activeRecordingKey;
+  String? _activePlayingKey;
+  int _recordSeconds = 0;
+  Timer? _recordTimer;
+
+  final Map<String, bool> _existsMap = {};
+
+  String _key(int pageIndex, VoiceRole role) =>
+      '${widget.book.id}_${pageIndex}_${role.fileKey}';
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshStatus();
+  }
+
+  Future<void> _refreshStatus() async {
+    final map = <String, bool>{};
+    for (final page in widget.book.pages) {
+      for (final role in VoiceRole.values) {
+        map[_key(page.index, role)] = await widget.audioService.hasRecording(
+          widget.book.id,
+          page.index,
+          role,
+        );
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _existsMap
+        ..clear()
+        ..addAll(map);
+    });
+  }
+
   Future<void> _toggleRecord(StoryPage page, VoiceRole role) async {
-    final book = _book;
-    if (book == null) return;
-    final targetKey = _key(book.id, page.index, role);
+    final targetKey = _key(page.index, role);
 
     if (_activeRecordingKey == targetKey) {
       await widget.audioService.stopRecording();
       _stopTimer();
       setState(() => _activeRecordingKey = null);
-      await _loadBooksAndStatus();
+      await _refreshStatus();
       return;
     }
 
@@ -131,7 +329,7 @@ class _ParentRecordScreenState extends State<ParentRecordScreen> {
     }
 
     final started = await widget.audioService.startRecording(
-      book.id,
+      widget.book.id,
       page.index,
       role,
     );
@@ -157,9 +355,7 @@ class _ParentRecordScreenState extends State<ParentRecordScreen> {
   }
 
   Future<void> _togglePlay(StoryPage page, VoiceRole role) async {
-    final book = _book;
-    if (book == null) return;
-    final targetKey = _key(book.id, page.index, role);
+    final targetKey = _key(page.index, role);
 
     if (_activePlayingKey == targetKey) {
       await widget.audioService.stopPlayback();
@@ -169,7 +365,7 @@ class _ParentRecordScreenState extends State<ParentRecordScreen> {
 
     setState(() => _activePlayingKey = targetKey);
     final started = await widget.audioService.playRecording(
-      book.id,
+      widget.book.id,
       page.index,
       role,
       onCompleted: () {
@@ -184,15 +380,17 @@ class _ParentRecordScreenState extends State<ParentRecordScreen> {
   }
 
   Future<void> _delete(StoryPage page, VoiceRole role) async {
-    final book = _book;
-    if (book == null) return;
-    final targetKey = _key(book.id, page.index, role);
+    final targetKey = _key(page.index, role);
     if (_activePlayingKey == targetKey) {
       await widget.audioService.stopPlayback();
       setState(() => _activePlayingKey = null);
     }
-    await widget.audioService.deleteRecording(book.id, page.index, role);
-    await _loadBooksAndStatus();
+    await widget.audioService.deleteRecording(
+      widget.book.id,
+      page.index,
+      role,
+    );
+    await _refreshStatus();
   }
 
   void _stopTimer() {
@@ -210,154 +408,86 @@ class _ParentRecordScreenState extends State<ParentRecordScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final book = _book;
+    final book = widget.book;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('부모 메뉴 · 녹음 & 동화'),
+        title: Text('${book.coverEmoji} ${book.title}'),
         backgroundColor: Colors.transparent,
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: FilledButton.tonalIcon(
-              onPressed: _openAddBook,
-              icon: const Icon(Icons.add_rounded),
-              label: const Text('동화 추가'),
-            ),
-          ),
-        ],
       ),
-      body: book == null
-          ? const Center(child: Text('동화책이 없습니다.'))
-          : Column(
-              children: [
-                // 동화책 선택 칩
-                SizedBox(
-                  height: 54,
-                  child: ListView.separated(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    scrollDirection: Axis.horizontal,
-                    itemCount: _books.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 8),
-                    itemBuilder: (context, index) {
-                      final item = _books[index];
-                      final selected = index == _selectedBookIndex;
-                      return ChoiceChip(
-                        selected: selected,
-                        onSelected: (_) =>
-                            setState(() => _selectedBookIndex = index),
-                        label: Text('${item.coverEmoji} ${item.title}'),
-                      );
-                    },
-                  ),
-                ),
-                if (book.isCustom)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton.icon(
-                        onPressed: () => _confirmDeleteBook(book),
-                        icon: const Icon(
-                          Icons.delete_outline_rounded,
-                          color: Colors.redAccent,
-                          size: 18,
-                        ),
-                        label: const Text(
-                          '이 동화책 삭제',
-                          style: TextStyle(color: Colors.redAccent),
+      body: ListView.separated(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        itemCount: book.pages.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 12),
+        itemBuilder: (context, index) {
+          final page = book.pages[index];
+          return Card(
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(24),
+            ),
+            color: Colors.white,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        page.illustrationEmoji,
+                        style: const TextStyle(fontSize: 34),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${index + 1}페이지',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.black54,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              page.text,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                height: 1.4,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ),
+                    ],
                   ),
-                const SizedBox(height: 4),
-                // 페이지별 녹음 카드 리스트
-                Expanded(
-                  child: ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                    itemCount: book.pages.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 12),
-                    itemBuilder: (context, index) {
-                      final page = book.pages[index];
-                      return Card(
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(24),
-                        ),
-                        color: Colors.white,
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    page.illustrationEmoji,
-                                    style: const TextStyle(fontSize: 34),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          '${index + 1}페이지',
-                                          style: const TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.bold,
-                                            color: Colors.black54,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          page.text,
-                                          style: const TextStyle(
-                                            fontSize: 16,
-                                            height: 1.4,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 14),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: _buildRoleControl(
-                                      book,
-                                      page,
-                                      VoiceRole.mom,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: _buildRoleControl(
-                                      book,
-                                      page,
-                                      VoiceRole.dad,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _buildRoleControl(page, VoiceRole.mom),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _buildRoleControl(page, VoiceRole.dad),
+                      ),
+                    ],
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
+          );
+        },
+      ),
     );
   }
 
-  Widget _buildRoleControl(StoryBook book, StoryPage page, VoiceRole role) {
-    final key = _key(book.id, page.index, role);
+  Widget _buildRoleControl(StoryPage page, VoiceRole role) {
+    final key = _key(page.index, role);
     final isRecording = _activeRecordingKey == key;
     final isPlaying = _activePlayingKey == key;
     final hasFile = _existsMap[key] ?? false;
