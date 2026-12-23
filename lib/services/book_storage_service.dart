@@ -54,6 +54,29 @@ class BookStorageService {
     await _saveCustomBooks(current);
   }
 
+  /// 기존 동화책의 ID(및 연결된 녹음/AI 음성 파일)는 그대로 둔 채 제목만 변경합니다.
+  Future<void> renameCustomBook(String bookId, String newTitle) async {
+    final trimmed = newTitle.trim();
+    if (trimmed.isEmpty) return;
+    final current = await loadCustomBooks();
+    for (var i = 0; i < current.length; i++) {
+      final b = current[i];
+      if (b.id == bookId) {
+        current[i] = StoryBook(
+          id: b.id,
+          title: trimmed,
+          subtitle: b.subtitle,
+          coverEmoji: b.coverEmoji,
+          coverColor: b.coverColor,
+          pages: b.pages,
+          isCustom: b.isCustom,
+        );
+        break;
+      }
+    }
+    await _saveCustomBooks(current);
+  }
+
   /// 직접 추가한 동화책 전체를 JSON 문자열로 내보냅니다.
   Future<String> exportCustomBooksJson() async {
     final custom = await loadCustomBooks();
