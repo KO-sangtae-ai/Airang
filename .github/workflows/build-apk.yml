@@ -1,5 +1,8 @@
 name: Build Android APK
 
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
 on:
   push:
     branches: [ main, master ]
