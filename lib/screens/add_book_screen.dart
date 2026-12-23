@@ -1,12 +1,14 @@
-import 'dart:convert';
-import 'dart:io';
-
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:syncfusion_flutter_pdf/pdf.dart';
 
 import '../models/storybook.dart';
 import '../services/book_storage_service.dart';
+
+class _IconOption {
+  final String emoji;
+  final String label;
+
+  const _IconOption(this.emoji, this.label);
+}
 
 class AddBookScreen extends StatefulWidget {
   final BookStorageService bookStorageService;
@@ -23,49 +25,107 @@ class AddBookScreen extends StatefulWidget {
 class _DraftPage {
   final TextEditingController textController;
   String emoji;
+  String label;
+  String category;
 
-  _DraftPage({String initialText = '', this.emoji = '📖'})
-      : textController = TextEditingController(text: initialText);
+  _DraftPage({
+    String initialText = '',
+    this.emoji = '🌙',
+    this.label = '달',
+    this.category = '기타',
+  }) : textController = TextEditingController(text: initialText);
 
   void dispose() => textController.dispose();
 }
 
 class _AddBookScreenState extends State<AddBookScreen> {
-  static const int _maxPages = 20;
-  // 한국어 동화 낭독 기준: 30초 ≈ 약 140자
-  static const int _targetCharsPer30Sec = 140;
-
-  static const List<String> _emojis = [
-    '🐰', '🧸', '🐶', '🐱', '🦁', '🐘', '🐥', '🌙',
-    '⭐', '🚗', '🚂', '🌈', '🌸', '🍎', '🐠', '🦋',
-  ];
+  static const Map<String, List<_IconOption>> _categories = {
+    '인물': [
+      _IconOption('👶', '아기'),
+      _IconOption('👦', '남자아이'),
+      _IconOption('👧', '여자아이'),
+      _IconOption('👨', '남자'),
+      _IconOption('👩', '여자'),
+      _IconOption('👴', '할아버지'),
+      _IconOption('👵', '할머니'),
+      _IconOption('🧓', '혹부리 영감'),
+      _IconOption('🚶', '나그네'),
+      _IconOption('👹', '도깨비'),
+      _IconOption('👻', '귀신'),
+      _IconOption('⛄', '눈사람'),
+      _IconOption('🧑‍🌾', '허수아비'),
+    ],
+    '동물': [
+      _IconOption('🐶', '강아지'),
+      _IconOption('🐱', '고양이'),
+      _IconOption('🐔', '닭'),
+      _IconOption('🐐', '염소'),
+      _IconOption('🐴', '말'),
+      _IconOption('🐯', '호랑이'),
+      _IconOption('🐺', '늑대'),
+      _IconOption('🦊', '여우'),
+      _IconOption('🦊', '구미호'),
+      _IconOption('🐮', '소'),
+      _IconOption('🐭', '쥐'),
+      _IconOption('🦆', '오리'),
+      _IconOption('🪿', '거위'),
+      _IconOption('🐦', '참새'),
+      _IconOption('🐦‍⬛', '까치'),
+    ],
+    '기타': [
+      _IconOption('☀️', '해'),
+      _IconOption('🌜', '달'),
+      _IconOption('💧', '시냇물'),
+      _IconOption('🌊', '강'),
+      _IconOption('🌙', '초승달'),
+      _IconOption('🌕', '보름달'),
+      _IconOption('🏡', '초가집'),
+      _IconOption('🗿', '돌하루방'),
+      _IconOption('⛰️', '산속'),
+      _IconOption('🌾', '들판'),
+      _IconOption('🌳', '과실나무'),
+    ],
+  };
 
   static const List<Color> _coverColors = [
-    Color(0xFFFFE0B2), Color(0xFFF8BBD0), Color(0xFFBBDEFB),
-    Color(0xFFC8E6C9), Color(0xFFE1BEE7), Color(0xFFFFF9C4),
+    Color(0xFFFFE0B2),
+    Color(0xFFF8BBD0),
+    Color(0xFFBBDEFB),
+    Color(0xFFC8E6C9),
+    Color(0xFFE1BEE7),
+    Color(0xFFFFF9C4),
   ];
 
   static const List<Color> _pageColors = [
-    Color(0xFFFFF3E0), Color(0xFFFCE4EC), Color(0xFFE3F2FD),
-    Color(0xFFE8F5E9), Color(0xFFEDE7F6), Color(0xFFFFFDE7),
+    Color(0xFFFFF3E0),
+    Color(0xFFFCE4EC),
+    Color(0xFFE3F2FD),
+    Color(0xFFE8F5E9),
+    Color(0xFFEDE7F6),
+    Color(0xFFFFFDE7),
   ];
 
   static const List<Color> _accentColors = [
-    Color(0xFFFB8C00), Color(0xFFE91E63), Color(0xFF1E88E5),
-    Color(0xFF43A047), Color(0xFF7E57C2), Color(0xFFFBC02D),
+    Color(0xFFFB8C00),
+    Color(0xFFE91E63),
+    Color(0xFF1E88E5),
+    Color(0xFF43A047),
+    Color(0xFF7E57C2),
+    Color(0xFFFBC02D),
   ];
 
   final _titleController = TextEditingController();
   final _bulkPasteController = TextEditingController();
-  String _coverEmoji = '🐰';
+
+  String _selectedCoverCategory = '인물';
+  String _coverEmoji = '👶';
+  String _coverLabel = '아기';
   Color _coverColor = _coverColors[0];
-  StoryLength _selectedLength = StoryLength.short;
   bool _saving = false;
-  bool _loadingFile = false;
 
   final List<_DraftPage> _pages = [
-    _DraftPage(emoji: '🌙'),
-    _DraftPage(emoji: '✨'),
+    _DraftPage(emoji: '🌙', label: '초승달', category: '기타'),
+    _DraftPage(emoji: '🌕', label: '보름달', category: '기타'),
   ];
 
   @override
@@ -78,162 +138,9 @@ class _AddBookScreenState extends State<AddBookScreen> {
     super.dispose();
   }
 
-  /// 긴 문장을 문장 경계 기준으로 나누어 최대 20페이지(약 30초/페이지)로 맞춥니다.
-  List<String> _splitIntoMax20Pages(String rawText) {
-    final cleaned = rawText
-        .replaceAll('\r\n', '\n')
-        .replaceAll(RegExp(r'[ \t]+'), ' ')
-        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
-        .trim();
-
-    if (cleaned.isEmpty) return [];
-
-    // 문장 단위 분리
-    final rawSentences = cleaned
-        .split(RegExp(r'(?<=[.!?…。！？])\s+|\n+'))
-        .map((s) => s.trim())
-        .where((s) => s.isNotEmpty)
-        .toList();
-
-    if (rawSentences.isEmpty) return [cleaned];
-
-    final totalChars = rawSentences.fold<int>(0, (sum, s) => sum + s.length);
-    final balancedTarget = (totalChars / _maxPages).ceil();
-    final targetChars = balancedTarget > _targetCharsPer30Sec
-        ? balancedTarget
-        : _targetCharsPer30Sec;
-
-    final chunks = <String>[];
-    final buf = StringBuffer();
-
-    for (final sentence in rawSentences) {
-      if (buf.isEmpty) {
-        buf.write(sentence);
-      } else if (buf.length + 1 + sentence.length <= targetChars ||
-          chunks.length >= _maxPages - 1) {
-        // 이미 19페이지가 찼다면 남은 문장은 마지막(20번째) 페이지에 모음
-        buf.write(' ');
-        buf.write(sentence);
-      } else {
-        chunks.add(buf.toString().trim());
-        buf
-          ..clear()
-          ..write(sentence);
-      }
-    }
-
-    if (buf.isNotEmpty) {
-      chunks.add(buf.toString().trim());
-    }
-
-    return chunks;
-  }
-
-  Future<void> _pickAndImportFile() async {
-    if (_loadingFile) return;
-    setState(() => _loadingFile = true);
-
-    try {
-      final result = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['txt', 'pdf'],
-        withData: true,
-      );
-
-      if (result == null || result.files.isEmpty) return;
-
-      final file = result.files.first;
-      final ext = (file.extension ?? '').toLowerCase();
-      final bytes = file.bytes ??
-          (file.path != null ? await File(file.path!).readAsBytes() : null);
-
-      if (bytes == null || bytes.isEmpty) {
-        throw Exception('파일 내용을 읽을 수 없어요.');
-      }
-
-      String extracted = '';
-      if (ext == 'txt') {
-        extracted = utf8.decode(bytes, allowMalformed: true);
-      } else if (ext == 'pdf') {
-        final doc = PdfDocument(inputBytes: bytes);
-        try {
-          extracted = PdfTextExtractor(doc).extractText();
-        } finally {
-          doc.dispose();
-        }
-      } else {
-        throw Exception('TXT 또는 PDF 파일만 업로드할 수 있어요.');
-      }
-
-      extracted = extracted.trim();
-      if (extracted.isEmpty) {
-        throw Exception('파일에서 글자를 찾지 못했어요. (스캔 이미지 PDF는 지원되지 않아요.)');
-      }
-
-      final baseTitle = file.name.replaceAll(RegExp(r'\.(txt|pdf)$', caseSensitive: false), '');
-      if (_titleController.text.trim().isEmpty && baseTitle.isNotEmpty) {
-        _titleController.text = baseTitle;
-      }
-
-      _bulkPasteController.text = extracted;
-      final chunks = _splitIntoMax20Pages(extracted);
-      _applyChunks(chunks, forceLong: true);
-
-      if (!mounted) return;
-      final avgSec = ((extracted.length / chunks.length) / 4.6).round();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '파일을 불러와 장편 ${chunks.length}페이지로 나눴어요! (페이지당 약 $avgSec초)',
-          ),
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('업로드 실패: $e')),
-      );
-    } finally {
-      if (mounted) {
-        setState(() => _loadingFile = false);
-      }
-    }
-  }
-
-  void _applyChunks(List<String> chunks, {bool forceLong = false}) {
-    if (chunks.isEmpty) return;
-
-    setState(() {
-      for (final p in _pages) {
-        p.dispose();
-      }
-      _pages
-        ..clear()
-        ..addAll(
-          List.generate(
-            chunks.length,
-            (i) => _DraftPage(
-              initialText: chunks[i],
-              emoji: _emojis[i % _emojis.length],
-            ),
-          ),
-        );
-
-      if (forceLong || chunks.length >= 8) {
-        _selectedLength = StoryLength.long;
-      }
-    });
-  }
-
   void _addPage() {
-    if (_pages.length >= _maxPages) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('최대 20페이지까지 만들 수 있어요.')),
-      );
-      return;
-    }
     setState(() {
-      _pages.add(_DraftPage(emoji: _emojis[_pages.length % _emojis.length]));
+      _pages.add(_DraftPage(emoji: '🏡', label: '초가집', category: '기타'));
     });
   }
 
@@ -254,15 +161,40 @@ class _AddBookScreenState extends State<AddBookScreen> {
       return;
     }
 
-    final chunks = _splitIntoMax20Pages(raw);
-    _applyChunks(chunks, forceLong: raw.length >= 500 || chunks.length >= 8);
+    final chunks = raw
+        .split(RegExp(r'\n\s*\n+'))
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+
+    if (chunks.isEmpty) return;
+
+    final fallbackList = _categories['기타']!;
+
+    setState(() {
+      for (final p in _pages) {
+        p.dispose();
+      }
+      _pages
+        ..clear()
+        ..addAll(
+          List.generate(
+            chunks.length,
+            (i) {
+              final opt = fallbackList[i % fallbackList.length];
+              return _DraftPage(
+                initialText: chunks[i],
+                emoji: opt.emoji,
+                label: opt.label,
+                category: '기타',
+              );
+            },
+          ),
+        );
+    });
 
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          '${chunks.length}페이지(${_selectedLength.label})로 자동 나누기를 완료했어요!',
-        ),
-      ),
+      SnackBar(content: Text('${chunks.length}페이지로 자동 나누기를 완료했어요!')),
     );
   }
 
@@ -303,18 +235,74 @@ class _AddBookScreenState extends State<AddBookScreen> {
     final book = StoryBook(
       id: id,
       title: title,
-      subtitle: '${_selectedLength.label} 동화 · ${validPages.length}쪽',
+      subtitle: '내가 추가한 동화 · ${validPages.length}쪽',
       coverEmoji: _coverEmoji,
       coverColor: _coverColor,
       pages: validPages,
       isCustom: true,
-      length: _selectedLength,
     );
 
     await widget.bookStorageService.addCustomBook(book);
 
     if (!mounted) return;
     Navigator.of(context).pop(true);
+  }
+
+  Widget _buildCategoryIconPicker({
+    required String selectedCategory,
+    required String selectedEmoji,
+    required String selectedLabel,
+    required ValueChanged<String> onCategoryChanged,
+    required ValueChanged<_IconOption> onIconSelected,
+  }) {
+    final options = _categories[selectedCategory] ?? const [];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // 카테고리 탭 (인물 / 동물 / 기타)
+        Row(
+          children: _categories.keys.map((category) {
+            final isSelected = selectedCategory == category;
+            return Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: ChoiceChip(
+                selected: isSelected,
+                label: Text(
+                  category,
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: isSelected ? Colors.white : Colors.black87,
+                  ),
+                ),
+                selectedColor: const Color(0xFFFF7043),
+                onSelected: (_) => onCategoryChanged(category),
+              ),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 10),
+        // 선택한 카테고리 내 그림 표시
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: options.map((opt) {
+            final isSelected =
+                selectedEmoji == opt.emoji && selectedLabel == opt.label;
+            return ChoiceChip(
+              selected: isSelected,
+              avatar: Text(opt.emoji, style: const TextStyle(fontSize: 18)),
+              label: Text(
+                opt.label,
+                style: const TextStyle(fontSize: 12),
+              ),
+              selectedColor: const Color(0xFFFFE0B2),
+              onSelected: (_) => onIconSelected(opt),
+            );
+          }).toList(),
+        ),
+      ],
+    );
   }
 
   @override
@@ -337,7 +325,7 @@ class _AddBookScreenState extends State<AddBookScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
         children: [
-          // 1. 제목, 단편/장편 구분 및 표지 설정
+          // 1. 제목 및 표지 설정
           Card(
             elevation: 0,
             color: Colors.white,
@@ -358,49 +346,44 @@ class _AddBookScreenState extends State<AddBookScreen> {
                     controller: _titleController,
                     decoration: InputDecoration(
                       labelText: '동화 제목',
-                      hintText: '예: 흥부와 놀부',
+                      hintText: '예: 혹부리 영감과 도깨비',
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(14),
                       ),
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  const Text('동화 길이 구분', style: TextStyle(fontSize: 13)),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    children: StoryLength.values.map((len) {
-                      final selected = _selectedLength == len;
-                      return ChoiceChip(
-                        selected: selected,
-                        label: Text(
-                          len == StoryLength.short ? '단편 (짧은 동화)' : '장편 (최대 20쪽)',
-                        ),
-                        selectedColor: len.color,
-                        labelStyle: TextStyle(
-                          color: selected ? Colors.white : len.color,
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      const Text(
+                        '선택된 표지 그림: ',
+                        style: TextStyle(fontSize: 13, color: Colors.black54),
+                      ),
+                      Text(
+                        '$_coverEmoji $_coverLabel',
+                        style: const TextStyle(
+                          fontSize: 15,
                           fontWeight: FontWeight.bold,
                         ),
-                        onSelected: (_) => setState(() => _selectedLength = len),
-                      );
-                    }).toList(),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 14),
-                  const Text('표지 그림', style: TextStyle(fontSize: 13)),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: _emojis.map((emoji) {
-                      final selected = _coverEmoji == emoji;
-                      return ChoiceChip(
-                        selected: selected,
-                        label: Text(emoji, style: const TextStyle(fontSize: 20)),
-                        onSelected: (_) => setState(() => _coverEmoji = emoji),
-                      );
-                    }).toList(),
+                  const SizedBox(height: 10),
+                  _buildCategoryIconPicker(
+                    selectedCategory: _selectedCoverCategory,
+                    selectedEmoji: _coverEmoji,
+                    selectedLabel: _coverLabel,
+                    onCategoryChanged: (cat) {
+                      setState(() => _selectedCoverCategory = cat);
+                    },
+                    onIconSelected: (opt) {
+                      setState(() {
+                        _coverEmoji = opt.emoji;
+                        _coverLabel = opt.label;
+                      });
+                    },
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 16),
                   const Text('표지 색상', style: TextStyle(fontSize: 13)),
                   const SizedBox(height: 8),
                   Row(
@@ -435,7 +418,7 @@ class _AddBookScreenState extends State<AddBookScreen> {
 
           const SizedBox(height: 14),
 
-          // 2. TXT / PDF 파일 업로드 또는 긴 글 자동 분할
+          // 2. 전체 글 한 번에 붙여넣기 (선택)
           Card(
             elevation: 0,
             color: const Color(0xFFFFF8E1),
@@ -448,41 +431,21 @@ class _AddBookScreenState extends State<AddBookScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    '간편 입력: 파일 업로드 · 자동 20페이지 분할',
+                    '간편 입력: 전체 글 한 번에 나누기',
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 4),
                   const Text(
-                    '전래동화 TXT·PDF 파일을 올리거나 전체 글을 붙여넣으면, '
-                    '페이지당 약 30초 분량으로 최대 20페이지까지 장편으로 자동 나뉘어요.',
+                    '문단 사이를 빈 줄(엔터 2번)로 띄워서 붙여넣으면 자동으로 페이지가 나뉘어요.',
                     style: TextStyle(fontSize: 12, color: Colors.black54),
                   ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      onPressed: _loadingFile ? null : _pickAndImportFile,
-                      icon: _loadingFile
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
-                              ),
-                            )
-                          : const Icon(Icons.upload_file_rounded),
-                      label: Text(
-                        _loadingFile ? '파일 읽는 중...' : 'TXT / PDF 파일 업로드 (장편)',
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
                   TextField(
                     controller: _bulkPasteController,
                     maxLines: 4,
                     decoration: InputDecoration(
-                      hintText: '또는 여기에 전래동화 전체 문장을 붙여넣어 주세요.',
+                      hintText:
+                          '옛날 옛적에 혹부리 영감이 살았어요.\n\n산속에서 도깨비들을 만났답니다.',
                       fillColor: Colors.white,
                       filled: true,
                       border: OutlineInputBorder(
@@ -496,7 +459,7 @@ class _AddBookScreenState extends State<AddBookScreen> {
                     child: FilledButton.tonalIcon(
                       onPressed: _splitBulkTextIntoPages,
                       icon: const Icon(Icons.auto_fix_high_rounded),
-                      label: const Text('페이지 자동 나누기 (최대 20쪽)'),
+                      label: const Text('페이지 자동 나누기'),
                     ),
                   ),
                 ],
@@ -511,7 +474,7 @@ class _AddBookScreenState extends State<AddBookScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                '2. 페이지별 내용 (${_pages.length}/$_maxPages쪽 · ${_selectedLength.label})',
+                '2. 페이지별 내용 (${_pages.length}쪽)',
                 style:
                     const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
               ),
@@ -539,18 +502,10 @@ class _AddBookScreenState extends State<AddBookScreen> {
                     Row(
                       children: [
                         Text(
-                          '${i + 1}페이지',
+                          '${i + 1}페이지 · ${_pages[i].emoji} ${_pages[i].label}',
                           style: const TextStyle(
                             fontWeight: FontWeight.bold,
                             color: Colors.black54,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '${_pages[i].textController.text.length}자',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Colors.black45,
                           ),
                         ),
                         const Spacer(),
@@ -565,7 +520,6 @@ class _AddBookScreenState extends State<AddBookScreen> {
                     TextField(
                       controller: _pages[i].textController,
                       maxLines: 3,
-                      onChanged: (_) => setState(() {}),
                       decoration: InputDecoration(
                         hintText: '이 페이지에서 읽어줄 문장을 적어주세요.',
                         border: OutlineInputBorder(
@@ -573,25 +527,20 @@ class _AddBookScreenState extends State<AddBookScreen> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      height: 40,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: _emojis.length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 4),
-                        itemBuilder: (context, emojiIndex) {
-                          final emoji = _emojis[emojiIndex];
-                          final selected = _pages[i].emoji == emoji;
-                          return ChoiceChip(
-                            selected: selected,
-                            visualDensity: VisualDensity.compact,
-                            label: Text(emoji),
-                            onSelected: (_) =>
-                                setState(() => _pages[i].emoji = emoji),
-                          );
-                        },
-                      ),
+                    const SizedBox(height: 10),
+                    _buildCategoryIconPicker(
+                      selectedCategory: _pages[i].category,
+                      selectedEmoji: _pages[i].emoji,
+                      selectedLabel: _pages[i].label,
+                      onCategoryChanged: (cat) {
+                        setState(() => _pages[i].category = cat);
+                      },
+                      onIconSelected: (opt) {
+                        setState(() {
+                          _pages[i].emoji = opt.emoji;
+                          _pages[i].label = opt.label;
+                        });
+                      },
                     ),
                   ],
                 ),
