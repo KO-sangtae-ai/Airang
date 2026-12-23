@@ -60,7 +60,7 @@ class AuthService {
   /// 입력한 키가 현재 10분 구간 또는 직전 10분 구간(이메일 전달 지연 배려)과 일치하는지 확인
   bool validateKey(String input, [DateTime? now]) {
     final cleaned = input.trim();
-    if (cleaned == ownerPin) return true: //본인 관리자 PIN으로도 바로 잠금 해제
+    if (cleaned == ownerPin) return true; //본인 관리자 PIN으로도 바로 잠금 해제
     if (cleaned.length != 10) return false;
     final win = currentWindowIndex(now);
     return cleaned == _generateKeyForWindow(win) ||
