@@ -35,7 +35,27 @@ class _ReaderScreenState extends State<ReaderScreen> {
     super.initState();
     _pageController = PageController();
     WakelockPlus.enable();
-    _prepareAndPlayPage();
+    _initVoiceAndPlay();
+  }
+
+  /// 엄마·아빠 녹음(또는 AI 복제) 파일이 있으면 자동으로 먼저 선택합니다.
+  Future<void> _initVoiceAndPlay() async {
+    final parentVoices = ReaderVoice.values.where((v) => !v.isAi);
+    for (final voice in parentVoices) {
+      final role = voice.recordedRole;
+      if (role == null) continue;
+      final hasAudio = await widget.audioService.hasRecording(
+        widget.book.id,
+        0,
+        role,
+      );
+      if (hasAudio) {
+        if (!mounted) return;
+        setState(() => _selectedVoice = voice);
+        break;
+      }
+    }
+    await _prepareAndPlayPage();
   }
 
   Future<void> _stopAll() async {
@@ -152,6 +172,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
     final pages = widget.book.pages;
     final page = pages[_currentPage];
 
+    // 엄마·아빠 버튼을 왼쪽에, AI 목소리 버튼을 오른쪽에 배치
+    final orderedVoices = [
+      ...ReaderVoice.values.where((v) => !v.isAi),
+      ...ReaderVoice.values.where((v) => v.isAi),
+    ];
+
     return Scaffold(
       backgroundColor: page.backgroundColor,
       body: Stack(
@@ -174,7 +200,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                           scrollDirection: Axis.horizontal,
                           child: Row(
                             children: [
-                              for (final voice in ReaderVoice.values) ...[
+                              for (final voice in orderedVoices) ...[
                                 _VoiceToggleChip(
                                   voice: voice,
                                   selected: _selectedVoice == voice,
