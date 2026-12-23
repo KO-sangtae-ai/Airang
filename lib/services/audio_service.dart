@@ -8,8 +8,6 @@ import 'package:record/record.dart';
 
 import '../models/storybook.dart';
 
-/// 녹음, 로컬 파일 저장, 재생을 전담하는 오디오 서비스.
-/// 저장 경로 규칙: {앱 문서 폴더}/recordings/{bookId}/page_{pageIndex}_{voiceRole}.m4a
 class AudioService {
   final AudioRecorder _recorder = AudioRecorder();
   final AudioPlayer _player = AudioPlayer();
@@ -29,14 +27,30 @@ class AudioService {
   Future<String> getRecordingPath(
     String bookId,
     int pageIndex,
-    VoiceRole role,
-  ) async {
+    VoiceRole role, {
+    String ext = 'm4a',
+  }) async {
     final baseDir = await getApplicationDocumentsDirectory();
     final dir = Directory('${baseDir.path}/recordings/$bookId');
     if (!await dir.exists()) {
       await dir.create(recursive: true);
     }
-    return '${dir.path}/page_${pageIndex}_${role.fileKey}.m4a';
+    return '${dir.path}/page_${pageIndex}_${role.fileKey}.$ext';
+  }
+
+  Future<String?> _findExistingPath(
+    String bookId,
+    int pageIndex,
+    VoiceRole role,
+  ) async {
+    for (final ext in ['m4a', 'wav']) {
+      final path = await getRecordingPath(bookId, pageIndex, role, ext: ext);
+      final file = File(path);
+      if (file.existsSync() && file.lengthSync() > 0) {
+        return path;
+      }
+    }
+    return null;
   }
 
   Future<bool> hasRecording(
@@ -44,9 +58,7 @@ class AudioService {
     int pageIndex,
     VoiceRole role,
   ) async {
-    final path = await getRecordingPath(bookId, pageIndex, role);
-    final file = File(path);
-    return file.existsSync() && file.lengthSync() > 0;
+    return (await _findExistingPath(bookId, pageIndex, role)) != null;
   }
 
   Future<int> countRecordings(
@@ -73,7 +85,24 @@ class AudioService {
     final allowed = await ensureMicPermission();
     if (!allowed) return false;
 
-    final path = await getRecordingPath(bookId, pageIndex, role);
+    final path = await getRecordingPath(bookId, pageIndex, role, ext: 'm4a');
+    await _recorder.start(
+      const RecordConfig(
+        encoder: AudioEncoder.aacLc,
+        bitRate: 64000,
+        sampleRate: 44100,
+      ),
+      path: path,
+    );
+    _isRecording = true;
+    return true;
+  }
+
+  Future<bool> startRecordingToPath(String path) async {
+    await stopPlayback();
+    final allowed = await ensureMicPermission();
+    if (!allowed) return false;
+
     await _recorder.start(
       const RecordConfig(
         encoder: AudioEncoder.aacLc,
@@ -99,12 +128,19 @@ class AudioService {
     VoiceRole role, {
     void Function()? onCompleted,
   }) async {
+    final path = await _findExistingPath(bookId, pageIndex, role);
+    if (path == null) return false;
+    return playFilePath(path, onCompleted: onCompleted);
+  }
+
+  Future<bool> playFilePath(
+    String path, {
+    void Function()? onCompleted,
+  }) async {
     await stopPlayback();
+    final file = File(path);
+    if (!file.existsSync() || file.lengthSync() == 0) return false;
 
-    final exists = await hasRecording(bookId, pageIndex, role);
-    if (!exists) return false;
-
-    final path = await getRecordingPath(bookId, pageIndex, role);
     await _player.setFilePath(path);
 
     _playerStateSub?.cancel();
@@ -134,10 +170,12 @@ class AudioService {
     int pageIndex,
     VoiceRole role,
   ) async {
-    final path = await getRecordingPath(bookId, pageIndex, role);
-    final file = File(path);
-    if (await file.exists()) {
-      await file.delete();
+    for (final ext in ['m4a', 'wav']) {
+      final path = await getRecordingPath(bookId, pageIndex, role, ext: ext);
+      final file = File(path);
+      if (await file.exists()) {
+        await file.delete();
+      }
     }
   }
 
