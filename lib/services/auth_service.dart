@@ -10,8 +10,8 @@ class AuthService {
   static const String _flagFileName = 'auth_activated.flag';
 
   /// 나만의 비밀 시드와 관리자 PIN (빌드 전에 원하시는 값으로 바꿔 사용하세요)
-  static const String _masterSecret = 'StoryBook-MomDad-Secret-2026!';
-  static const String ownerPin = '202600';
+  static const String _masterSecret = '!!hgbr0501';
+  static const String ownerPin = '202601';
 
   static const String _upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
   static const String _lower = 'abcdefghijkmnopqrstuvwxyz';
