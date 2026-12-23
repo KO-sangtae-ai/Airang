@@ -1,20 +1,25 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'screens/activation_screen.dart';
 import 'screens/library_screen.dart';
+import 'services/auth_service.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setPreferredOrientations([
     DeviceOrientation.landscapeLeft,
     DeviceOrientation.landscapeRight,
     DeviceOrientation.portraitUp,
   ]);
-  runApp(const ParentStorybookApp());
+  final activated = await AuthService().isActivated();
+  runApp(ParentStorybookApp(isActivated: activated));
 }
 
 class ParentStorybookApp extends StatelessWidget {
-  const ParentStorybookApp({super.key});
+  final bool isActivated;
+
+  const ParentStorybookApp({super.key, required this.isActivated});
 
   @override
   Widget build(BuildContext context) {
@@ -31,7 +36,7 @@ class ParentStorybookApp extends StatelessWidget {
         scaffoldBackgroundColor: const Color(0xFFFFF7ED),
         fontFamily: 'Roboto',
       ),
-      home: const LibraryScreen(),
+      home: isActivated ? const LibraryScreen() : const ActivationScreen(),
     );
   }
 }

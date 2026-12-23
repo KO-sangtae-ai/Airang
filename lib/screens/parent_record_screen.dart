@@ -7,6 +7,7 @@ import '../models/storybook.dart';
 import '../services/audio_service.dart';
 import '../services/book_storage_service.dart';
 import 'add_book_screen.dart';
+import 'owner_key_screen.dart';
 
 /// 부모 메뉴 1단계: 세로 목록으로 동화책을 선택하고 백업/복원을 관리하는 화면
 class ParentRecordScreen extends StatefulWidget {
@@ -250,6 +251,15 @@ class _ParentRecordScreenState extends State<ParentRecordScreen> {
         title: const Text('부모 메뉴 · 동화 목록'),
         backgroundColor: Colors.transparent,
         actions: [
+          IconButton(
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const OwnerKeyScreen()),
+              );
+            },
+            icon: const Icon(Icons.vpn_key_rounded),
+            tooltip: '관리자 인증키',
+          ),
           IconButton(
             onPressed: _openBackupDialog,
             icon: const Icon(Icons.save_alt_rounded),
