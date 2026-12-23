@@ -1,5 +1,22 @@
 import 'package:flutter/material.dart';
 
+enum StoryLength {
+  short,
+  long;
+
+  String get label => this == StoryLength.short ? '단편' : '장편';
+
+  Color get color =>
+      this == StoryLength.short ? const Color(0xFF43A047) : const Color(0xFF5E35B1);
+
+  Color get lightColor =>
+      this == StoryLength.short ? const Color(0xFFE8F5E9) : const Color(0xFFEDE7F6);
+
+  static StoryLength fromKey(String? key) {
+    return key == 'long' ? StoryLength.long : StoryLength.short;
+  }
+}
+
 enum VoiceRole {
   mom,
   dad;
@@ -148,6 +165,7 @@ class StoryBook {
   final Color coverColor;
   final List<StoryPage> pages;
   final bool isCustom;
+  final StoryLength length;
 
   const StoryBook({
     required this.id,
@@ -157,6 +175,7 @@ class StoryBook {
     required this.coverColor,
     required this.pages,
     this.isCustom = false,
+    this.length = StoryLength.short,
   });
 
   Map<String, dynamic> toJson() => {
@@ -167,6 +186,7 @@ class StoryBook {
         'coverColor': coverColor.value,
         'pages': pages.map((p) => p.toJson()).toList(),
         'isCustom': isCustom,
+        'length': length.name,
       };
 
   factory StoryBook.fromJson(Map<String, dynamic> json) => StoryBook(
@@ -179,5 +199,6 @@ class StoryBook {
             .map((e) => StoryPage.fromJson(e as Map<String, dynamic>))
             .toList(),
         isCustom: (json['isCustom'] as bool?) ?? true,
+        length: StoryLength.fromKey(json['length'] as String?),
       );
 }
