@@ -9,6 +9,7 @@ import '../services/audio_service.dart';
 import '../services/bgm_service.dart';
 import '../services/reading_progress_service.dart';
 import '../services/settings_service.dart';
+import '../services/translation_service.dart';
 import '../services/tts_service.dart';
 
 class ReaderScreen extends StatefulWidget {
@@ -16,6 +17,7 @@ class ReaderScreen extends StatefulWidget {
   final AudioService audioService;
   final List<StoryBook>? playlist;
   final ReaderVoice? initialVoice;
+  final bool forceContinuousPlay;
 
   const ReaderScreen({
     super.key,
@@ -23,6 +25,7 @@ class ReaderScreen extends StatefulWidget {
     required this.audioService,
     this.playlist,
     this.initialVoice,
+    this.forceContinuousPlay = false,
   });
 
   @override
@@ -41,6 +44,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
   bool _bedtimeDim = false;
   bool _isPlaying = false;
   bool _hasCurrentAudio = true;
+  bool _autoTranslate = false;
+  bool _isTranslating = false;
+  final Map<int, String> _translatedPages = {};
 
   Timer? _sleepTimer;
   int _sleepRemainingSeconds = 0;
@@ -64,9 +70,13 @@ class _ReaderScreenState extends State<ReaderScreen> {
     final resumePage =
         (savedPage > 0 && savedPage < widget.book.pages.length) ? savedPage : 0;
 
+    final lang = SettingsService.instance.currentLanguage;
     setState(() {
-      _continuousPlay = ReadingProgressService.instance.continuousPlay;
+      _continuousPlay = widget.forceContinuousPlay
+          ? true
+          : ReadingProgressService.instance.continuousPlay;
       _currentPage = resumePage;
+      _autoTranslate = lang != AppLanguage.ko;
     });
 
     if (resumePage > 0 && _pageController.hasClients) {
@@ -118,6 +128,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
           audioService: widget.audioService,
           playlist: list,
           initialVoice: _selectedVoice,
+          forceContinuousPlay: widget.forceContinuousPlay,
         ),
       ),
     );
@@ -222,8 +233,31 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
     if (_selectedVoice.isAi) {
       final dialect = _selectedVoice.dialect;
+      String baseText = page.text;
+
+      if (dialect == null &&
+          _autoTranslate &&
+          lang != AppLanguage.ko) {
+        final cached = _translatedPages[_currentPage];
+        if (cached != null) {
+          baseText = cached;
+        } else {
+          setState(() => _isTranslating = true);
+          final translated = await TranslationService.instance.translate(
+            page.text,
+            lang,
+          );
+          if (!mounted) return;
+          setState(() {
+            _isTranslating = false;
+            _translatedPages[_currentPage] = translated;
+          });
+          baseText = translated;
+        }
+      }
+
       final spokenText =
-          dialect != null ? dialect.transformText(page.text) : page.text;
+          dialect != null ? dialect.transformText(baseText) : baseText;
       final locale = dialect != null ? 'ko-KR' : lang.ttsLocale;
 
       setState(() {
@@ -721,6 +755,56 @@ class _ReaderScreenState extends State<ReaderScreen> {
                       ),
                     ),
 
+                    // 다른 언어 선택 시 자동 번역 읽기 토글 배지
+                    if (lang != AppLanguage.ko)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () {
+                            setState(() => _autoTranslate = !_autoTranslate);
+                            _playCurrentPage();
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _autoTranslate
+                                  ? const Color(0xFF1E88E5).withOpacity(0.14)
+                                  : Colors.black.withOpacity(0.06),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.translate_rounded,
+                                  size: 14,
+                                  color: _autoTranslate
+                                      ? const Color(0xFF1565C0)
+                                      : Colors.black54,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  _isTranslating
+                                      ? '${lang.flag} 번역 중...'
+                                      : '${lang.flag} ${lang.nativeName} 자동 번역 ${_autoTranslate ? "ON" : "OFF"}',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: _autoTranslate
+                                        ? const Color(0xFF1565C0)
+                                        : Colors.black54,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+
                     // 본문 페이지 뷰 (그림 탭하면 다시 듣기)
                     Expanded(
                       child: PageView.builder(
@@ -760,7 +844,11 @@ class _ReaderScreenState extends State<ReaderScreen> {
                                   ),
                                   const SizedBox(height: 24),
                                   Text(
-                                    item.text,
+                                    (_autoTranslate &&
+                                            lang != AppLanguage.ko &&
+                                            _translatedPages[index] != null)
+                                        ? _translatedPages[index]!
+                                        : item.text,
                                     textAlign: TextAlign.center,
                                     style: const TextStyle(
                                       fontSize: 23,
@@ -769,6 +857,21 @@ class _ReaderScreenState extends State<ReaderScreen> {
                                       color: Color(0xFF2E2A27),
                                     ),
                                   ),
+                                  if (_autoTranslate &&
+                                      lang != AppLanguage.ko &&
+                                      _translatedPages[index] != null &&
+                                      _translatedPages[index] != item.text) ...[
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      item.text,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        height: 1.4,
+                                        color: Colors.black45,
+                                      ),
+                                    ),
+                                  ],
                                   const SizedBox(height: 12),
                                   if (!_hasCurrentAudio)
                                     Container(
