@@ -104,6 +104,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         builder: (_) => ReaderScreen(
           book: book,
           audioService: _audioService,
+          playlist: _filteredBooks,
         ),
       ),
     );
