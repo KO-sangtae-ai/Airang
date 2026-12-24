@@ -1,12 +1,13 @@
 name: Build Android APK
 
-concurrency:
-  group: build-apk
-  cancel-in-progress: true
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
 
 jobs:
   build-apk:
@@ -55,16 +56,56 @@ jobs:
             sed -i -E 's/minSdkVersion (1[0-9]|2[0-2])/minSdkVersion 23/g' android/app/build.gradle
           fi
 
-      - name: Configure fixed debug keystore for upgrade persistence
+      - name: Configure fixed signing keystore
         env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          mkdir -p "$HOME/.android"
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
-            echo "고정 서명 키를 적용했습니다."
-          else
-            echo "경고: ANDROID_KEYSTORE_BASE64 시크릿이 없어 임시 키로 서명됩니다."
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+            cat <<EOF > android/key.properties
+          storePassword=$KEYSTORE_PASSWORD
+          keyPassword=$KEY_PASSWORD
+          keyAlias=$KEY_ALIAS
+          storeFile=upload-keystore.jks
+          EOF
+
+            if [ -f "android/app/build.gradle.kts" ]; then
+              python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/build.gradle.kts")
+          txt = p.read_text(encoding="utf-8")
+          header = '''import java.util.Properties
+          import java.io.FileInputStream
+
+          val keystoreProperties = Properties()
+          val keystorePropertiesFile = rootProject.file("key.properties")
+          if (keystorePropertiesFile.exists()) {
+              keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+          }
+          '''
+          if "keystoreProperties" not in txt:
+              txt = header + "\n" + txt
+          signing_block = '''    signingConfigs {
+                  create("release") {
+                      keyAlias = keystoreProperties.getProperty("keyAlias")
+                      keyPassword = keystoreProperties.getProperty("keyPassword")
+                      storeFile = keystoreProperties.getProperty("storeFile")?.let { file(it) }
+                      storePassword = keystoreProperties.getProperty("storePassword")
+                  }
+              }
+          '''
+          if 'create("release")' not in txt:
+              txt = txt.replace("    buildTypes {", signing_block + "\n    buildTypes {", 1)
+          txt = txt.replace(
+              'signingConfig = signingConfigs.getByName("debug")',
+              'signingConfig = signingConfigs.getByName("release")',
+          )
+          p.write_text(txt, encoding="utf-8")
+          PY
+            fi
           fi
 
       - name: Install dependencies
