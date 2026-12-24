@@ -6,6 +6,7 @@ import '../models/storybook.dart';
 import '../services/audio_service.dart';
 import '../services/voice_clone_service.dart';
 
+/// 무료 오픈소스 AI 음성 복제용 10초 부모 목소리 샘플 & 서버 주소 설정 화면
 class VoiceCloneSetupScreen extends StatefulWidget {
   final AudioService audioService;
   final VoiceCloneService voiceCloneService;
@@ -22,6 +23,8 @@ class VoiceCloneSetupScreen extends StatefulWidget {
 
 class _VoiceCloneSetupScreenState extends State<VoiceCloneSetupScreen> {
   final _urlController = TextEditingController();
+  final _channelController = TextEditingController();
+  bool _syncing = false;
   final Map<VoiceRole, bool> _hasSample = {};
   VoiceRole? _recordingRole;
   VoiceRole? _playingRole;
@@ -36,22 +39,45 @@ class _VoiceCloneSetupScreenState extends State<VoiceCloneSetupScreen> {
 
   Future<void> _loadState() async {
     final url = await widget.voiceCloneService.loadServerUrl();
+    final channel = await widget.voiceCloneService.loadSyncChannel();
     final mom = await widget.voiceCloneService.hasSample(VoiceRole.mom);
     final dad = await widget.voiceCloneService.hasSample(VoiceRole.dad);
     if (!mounted) return;
     setState(() {
       _urlController.text = url;
+      _channelController.text = channel;
       _hasSample[VoiceRole.mom] = mom;
       _hasSample[VoiceRole.dad] = dad;
     });
   }
 
   Future<void> _saveUrl() async {
+    await widget.voiceCloneService.saveSyncChannel(_channelController.text);
     await widget.voiceCloneService.saveServerUrl(_urlController.text);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('AI 음성 서버 주소가 저장됐어요.')),
+      const SnackBar(content: Text('AI 음성 서버 설정이 저장됐어요.')),
     );
+  }
+
+  Future<void> _autoFetchUrl() async {
+    setState(() => _syncing = true);
+    await widget.voiceCloneService.saveSyncChannel(_channelController.text);
+    final found = await widget.voiceCloneService.fetchLatestServerUrlFromSync();
+    if (!mounted) return;
+    setState(() => _syncing = false);
+    if (found != null) {
+      setState(() => _urlController.text = found);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('최신 Colab 주소를 자동으로 가져왔어요!')),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('최근 24시간 내 Colab 주소가 없어요. Colab 칸을 먼저 실행해 주세요.'),
+        ),
+      );
+    }
   }
 
   Future<void> _toggleRecordSample(VoiceRole role) async {
@@ -123,6 +149,7 @@ class _VoiceCloneSetupScreenState extends State<VoiceCloneSetupScreen> {
   void dispose() {
     _timer?.cancel();
     _urlController.dispose();
+    _channelController.dispose();
     widget.audioService.stopRecording();
     widget.audioService.stopPlayback();
     super.dispose();
@@ -203,14 +230,40 @@ class _VoiceCloneSetupScreenState extends State<VoiceCloneSetupScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 10),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: FilledButton.icon(
-                      onPressed: _saveUrl,
-                      icon: const Icon(Icons.save_rounded),
-                      label: const Text('서버 주소 저장'),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _channelController,
+                    decoration: InputDecoration(
+                      labelText: '자동 동기화 채널명 (Colab과 동일)',
+                      hintText: VoiceCloneService.defaultSyncChannel,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.end,
+                    children: [
+                      FilledButton.tonalIcon(
+                        onPressed: _syncing ? null : _autoFetchUrl,
+                        icon: _syncing
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.sync_rounded),
+                        label: const Text('최신 주소 자동 가져오기'),
+                      ),
+                      FilledButton.icon(
+                        onPressed: _saveUrl,
+                        icon: const Icon(Icons.save_rounded),
+                        label: const Text('저장'),
+                      ),
+                    ],
                   ),
                 ],
               ),
