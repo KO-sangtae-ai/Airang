@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:syncfusion_flutter_pdf/pdf.dart';
 
 import '../models/storybook.dart';
 import '../services/book_storage_service.dart';
@@ -267,76 +268,19 @@ class _AddBookScreenState extends State<AddBookScreen> {
     return balanced;
   }
 
-  /// 별도 무거운 네이티브 의존성 없이 동작하는 경량 PDF 텍스트 추출기
+  /// Syncfusion 순수 Dart PDF 추출기 (한글 CMap/ToUnicode·압축 스트림 지원)
   String _extractTextFromPdfBytes(List<int> bytes) {
-    final rawLatin = latin1.decode(bytes, allowInvalid: true);
-    final extracted = StringBuffer();
-
-    // 1) FlateDecode 압축 스트림 해제 후 텍스트 명령어(Tj/TJ) 파싱
-    final streamRegex = RegExp(r'stream\r?\n([\s\S]*?)\r?\nendstream');
-    for (final match in streamRegex.allMatches(rawLatin)) {
-      final streamStr = match.group(1);
-      if (streamStr == null || streamStr.isEmpty) continue;
-      final streamBytes = latin1.encode(streamStr);
-
-      String decodedText = '';
-      try {
-        final inflated = zlib.decode(streamBytes);
-        decodedText = utf8.decode(inflated, allowMalformed: true);
-      } catch (_) {
-        decodedText = streamStr;
-      }
-
-      final textFromBlock = _parsePdfTextOperators(decodedText);
-      if (textFromBlock.isNotEmpty) {
-        extracted.writeln(textFromBlock);
-      }
+    final document = PdfDocument(inputBytes: bytes);
+    try {
+      final text = PdfTextExtractor(document).extractText();
+      return text
+          .replaceAll('\r\n', '\n')
+          .replaceAll('\r', '\n')
+          .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
+          .trim();
+    } finally {
+      document.dispose();
     }
-
-    // 2) 스트림에서 거의 못 찾았으면 전체 본문에서 직접 괄호 리터럴 추출
-    if (extracted.length < 20) {
-      extracted.write(_parsePdfTextOperators(rawLatin));
-    }
-
-    return extracted
-        .toString()
-        .replaceAll(RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F]'), ' ')
-        .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
-        .trim();
-  }
-
-  String _parsePdfTextOperators(String content) {
-    final out = StringBuffer();
-    final literalRegex = RegExp(r'\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj');
-    for (final m in literalRegex.allMatches(content)) {
-      final s = _unescapePdfString(m.group(1) ?? '');
-      if (s.trim().isNotEmpty) {
-        out.write(s);
-        out.write(' ');
-      }
-    }
-
-    final tjArrayRegex = RegExp(r'\[(.*?)\]\s*TJ', dotAll: true);
-    final innerLiteral = RegExp(r'\(([^()\\]*(?:\\.[^()\\]*)*)\)');
-    for (final m in tjArrayRegex.allMatches(content)) {
-      final inner = m.group(1) ?? '';
-      for (final sm in innerLiteral.allMatches(inner)) {
-        final s = _unescapePdfString(sm.group(1) ?? '');
-        if (s.isNotEmpty) out.write(s);
-      }
-      out.write(' ');
-    }
-    return out.toString().trim();
-  }
-
-  String _unescapePdfString(String input) {
-    return input
-        .replaceAll(r'\n', '\n')
-        .replaceAll(r'\r', ' ')
-        .replaceAll(r'\t', ' ')
-        .replaceAll(r'\(', '(')
-        .replaceAll(r'\)', ')')
-        .replaceAll(r'\\', '\\');
   }
 
   Future<void> _importFromFile() async {
