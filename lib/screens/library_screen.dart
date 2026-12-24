@@ -24,12 +24,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   List<StoryBook> _books = [];
   String _searchQuery = '';
+  StoryLength? _selectedLengthFilter;
   final Map<String, Map<VoiceRole, int>> _recordingCounts = {};
 
   List<StoryBook> get _filteredBooks {
     final query = _searchQuery.trim().toLowerCase();
-    if (query.isEmpty) return _books;
     return _books.where((book) {
+      if (_selectedLengthFilter != null &&
+          book.length != _selectedLengthFilter) {
+        return false;
+      }
+      if (query.isEmpty) return true;
       return book.title.toLowerCase().contains(query) ||
           book.subtitle.toLowerCase().contains(query);
     }).toList();
@@ -180,12 +185,40 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  Text(
-                    _searchQuery.trim().isEmpty
-                        ? s.totalBooks(books.length)
-                        : s.searchResults(books.length),
-                    style: const TextStyle(fontSize: 13, color: Colors.black54),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      ChoiceChip(
+                        selected: _selectedLengthFilter == null,
+                        label: const Text('전체'),
+                        onSelected: (_) =>
+                            setState(() => _selectedLengthFilter = null),
+                      ),
+                      const SizedBox(width: 8),
+                      ChoiceChip(
+                        selected: _selectedLengthFilter == StoryLength.short,
+                        label: const Text('단편'),
+                        onSelected: (_) => setState(
+                          () => _selectedLengthFilter = StoryLength.short,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      ChoiceChip(
+                        selected: _selectedLengthFilter == StoryLength.long,
+                        label: const Text('장편'),
+                        onSelected: (_) => setState(
+                          () => _selectedLengthFilter = StoryLength.long,
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        _searchQuery.trim().isEmpty
+                            ? s.totalBooks(books.length)
+                            : s.searchResults(books.length),
+                        style: const TextStyle(
+                            fontSize: 13, color: Colors.black54),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 10),
                   Expanded(
@@ -259,63 +292,87 @@ class _CompactBookCard extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(20),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Center(
-                  child: Text(
-                    book.coverEmoji,
-                    style: const TextStyle(fontSize: 44),
+        child: Stack(
+          children: [
+            Positioned(
+              top: 8,
+              right: 8,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: book.length.badgeColor,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  book.length.label,
+                  style: const TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
                   ),
                 ),
               ),
-              Column(
+            ),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    book.title,
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      height: 1.25,
-                      fontWeight: FontWeight.bold,
+                  Expanded(
+                    child: Center(
+                      child: Text(
+                        book.coverEmoji,
+                        style: const TextStyle(fontSize: 44),
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    strings.pageUnit(total),
-                    style: const TextStyle(fontSize: 11, color: Colors.black54),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    alignment: WrapAlignment.center,
-                    spacing: 4,
-                    runSpacing: 4,
+                  Column(
                     children: [
-                      _MiniVoiceBadge(
-                        label: strings.mom,
-                        icon: VoiceRole.mom.icon,
-                        color: VoiceRole.mom.color,
-                        count: momCount,
-                        total: total,
+                      Text(
+                        book.title,
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          height: 1.25,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
-                      _MiniVoiceBadge(
-                        label: strings.dad,
-                        icon: VoiceRole.dad.icon,
-                        color: VoiceRole.dad.color,
-                        count: dadCount,
-                        total: total,
+                      const SizedBox(height: 4),
+                      Text(
+                        strings.pageUnit(total),
+                        style: const TextStyle(
+                            fontSize: 11, color: Colors.black54),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: 4,
+                        runSpacing: 4,
+                        children: [
+                          _MiniVoiceBadge(
+                            label: strings.mom,
+                            icon: VoiceRole.mom.icon,
+                            color: VoiceRole.mom.color,
+                            count: momCount,
+                            total: total,
+                          ),
+                          _MiniVoiceBadge(
+                            label: strings.dad,
+                            icon: VoiceRole.dad.icon,
+                            color: VoiceRole.dad.color,
+                            count: dadCount,
+                            total: total,
+                          ),
+                        ],
                       ),
                     ],
                   ),
                 ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

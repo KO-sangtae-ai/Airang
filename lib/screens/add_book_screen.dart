@@ -1,3 +1,7 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../models/storybook.dart';
@@ -39,6 +43,9 @@ class _DraftPage {
 }
 
 class _AddBookScreenState extends State<AddBookScreen> {
+  static const int _maxLongPages = 20;
+  static const int _targetCharsPerPage = 180;
+
   static const Map<String, List<_IconOption>> _categories = {
     '인물': [
       _IconOption('👶', '아기'),
@@ -117,11 +124,13 @@ class _AddBookScreenState extends State<AddBookScreen> {
   final _titleController = TextEditingController();
   final _bulkPasteController = TextEditingController();
 
+  StoryLength _selectedLength = StoryLength.short;
   String _selectedCoverCategory = '인물';
   String _coverEmoji = '👶';
   String _coverLabel = '아기';
   Color _coverColor = _coverColors[0];
   bool _saving = false;
+  bool _importingFile = false;
 
   final List<_DraftPage> _pages = [
     _DraftPage(emoji: '🌙', label: '초승달', category: '기타'),
@@ -139,6 +148,12 @@ class _AddBookScreenState extends State<AddBookScreen> {
   }
 
   void _addPage() {
+    if (_pages.length >= _maxLongPages) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('장편 동화는 최대 20페이지까지 만들 수 있어요.')),
+      );
+      return;
+    }
     setState(() {
       _pages.add(_DraftPage(emoji: '🏡', label: '초가집', category: '기타'));
     });
@@ -152,24 +167,9 @@ class _AddBookScreenState extends State<AddBookScreen> {
     });
   }
 
-  void _splitBulkTextIntoPages() {
-    final raw = _bulkPasteController.text.trim();
-    if (raw.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('먼저 동화 글을 붙여넣어 주세요.')),
-      );
-      return;
-    }
-
-    final chunks = raw
-        .split(RegExp(r'\n\s*\n+'))
-        .map((e) => e.trim())
-        .where((e) => e.isNotEmpty)
-        .toList();
-
-    if (chunks.isEmpty) return;
-
+  void _applyChunksToPages(List<String> chunks, {bool forceLong = false}) {
     final fallbackList = _categories['기타']!;
+    final limited = chunks.take(_maxLongPages).toList();
 
     setState(() {
       for (final p in _pages) {
@@ -179,11 +179,11 @@ class _AddBookScreenState extends State<AddBookScreen> {
         ..clear()
         ..addAll(
           List.generate(
-            chunks.length,
+            limited.length,
             (i) {
               final opt = fallbackList[i % fallbackList.length];
               return _DraftPage(
-                initialText: chunks[i],
+                initialText: limited[i],
                 emoji: opt.emoji,
                 label: opt.label,
                 category: '기타',
@@ -191,7 +191,240 @@ class _AddBookScreenState extends State<AddBookScreen> {
             },
           ),
         );
+      if (forceLong || limited.length > 7) {
+        _selectedLength = StoryLength.long;
+      }
     });
+  }
+
+  List<String> _splitTextIntoStoryPages(String raw) {
+    final normalized = raw
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n')
+        .trim();
+    if (normalized.isEmpty) return [];
+
+    // 1순위: 빈 줄(문단) 기준 나누기
+    final paragraphs = normalized
+        .split(RegExp(r'\n\s*\n+'))
+        .map((e) => e.replaceAll(RegExp(r'[ \t]+'), ' ').trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+
+    if (paragraphs.length >= 2 && paragraphs.length <= _maxLongPages) {
+      return paragraphs;
+    }
+
+    // 2순위: 문단 수가 너무 많거나 1덩어리면 페이지당 약 30초 분량(약 180자)으로 묶어 최대 20쪽 분할
+    final mergedText = paragraphs.join(' ');
+    if (mergedText.length <= _targetCharsPerPage) {
+      return [mergedText];
+    }
+
+    final sentences = mergedText
+        .split(RegExp(r'(?<=[.!?…。！？])\s+'))
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+
+    final pages = <String>[];
+    final buffer = StringBuffer();
+
+    for (final sentence in sentences) {
+      if (buffer.isNotEmpty &&
+          buffer.length + sentence.length + 1 > _targetCharsPerPage) {
+        pages.add(buffer.toString().trim());
+        buffer.clear();
+      }
+      if (buffer.isNotEmpty) buffer.write(' ');
+      buffer.write(sentence);
+    }
+    if (buffer.isNotEmpty) {
+      pages.add(buffer.toString().trim());
+    }
+
+    if (pages.length <= _maxLongPages) return pages;
+
+    // 20쪽을 초과하면 균등 분배로 정확히 20쪽 안에 맞춤
+    final totalLen = mergedText.length;
+    final chunkSize = (totalLen / _maxLongPages).ceil();
+    final balanced = <String>[];
+    var start = 0;
+    while (start < totalLen && balanced.length < _maxLongPages) {
+      var end = start + chunkSize;
+      if (end >= totalLen) {
+        balanced.add(mergedText.substring(start).trim());
+        break;
+      }
+      final spaceIdx = mergedText.lastIndexOf(' ', end);
+      if (spaceIdx > start + (chunkSize ~/ 2)) {
+        end = spaceIdx;
+      }
+      final piece = mergedText.substring(start, end).trim();
+      if (piece.isNotEmpty) balanced.add(piece);
+      start = end + 1;
+    }
+    return balanced;
+  }
+
+  /// 별도 무거운 네이티브 의존성 없이 동작하는 경량 PDF 텍스트 추출기
+  String _extractTextFromPdfBytes(List<int> bytes) {
+    final rawLatin = latin1.decode(bytes, allowInvalid: true);
+    final extracted = StringBuffer();
+
+    // 1) FlateDecode 압축 스트림 해제 후 텍스트 명령어(Tj/TJ) 파싱
+    final streamRegex = RegExp(r'stream\r?\n([\s\S]*?)\r?\nendstream');
+    for (final match in streamRegex.allMatches(rawLatin)) {
+      final streamStr = match.group(1);
+      if (streamStr == null || streamStr.isEmpty) continue;
+      final streamBytes = latin1.encode(streamStr);
+
+      String decodedText = '';
+      try {
+        final inflated = zlib.decode(streamBytes);
+        decodedText = utf8.decode(inflated, allowMalformed: true);
+      } catch (_) {
+        decodedText = streamStr;
+      }
+
+      final textFromBlock = _parsePdfTextOperators(decodedText);
+      if (textFromBlock.isNotEmpty) {
+        extracted.writeln(textFromBlock);
+      }
+    }
+
+    // 2) 스트림에서 거의 못 찾았으면 전체 본문에서 직접 괄호 리터럴 추출
+    if (extracted.length < 20) {
+      extracted.write(_parsePdfTextOperators(rawLatin));
+    }
+
+    return extracted
+        .toString()
+        .replaceAll(RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F]'), ' ')
+        .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
+        .trim();
+  }
+
+  String _parsePdfTextOperators(String content) {
+    final out = StringBuffer();
+    final literalRegex = RegExp(r'\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj');
+    for (final m in literalRegex.allMatches(content)) {
+      final s = _unescapePdfString(m.group(1) ?? '');
+      if (s.trim().isNotEmpty) {
+        out.write(s);
+        out.write(' ');
+      }
+    }
+
+    final tjArrayRegex = RegExp(r'\[(.*?)\]\s*TJ', dotAll: true);
+    final innerLiteral = RegExp(r'\(([^()\\]*(?:\\.[^()\\]*)*)\)');
+    for (final m in tjArrayRegex.allMatches(content)) {
+      final inner = m.group(1) ?? '';
+      for (final sm in innerLiteral.allMatches(inner)) {
+        final s = _unescapePdfString(sm.group(1) ?? '');
+        if (s.isNotEmpty) out.write(s);
+      }
+      out.write(' ');
+    }
+    return out.toString().trim();
+  }
+
+  String _unescapePdfString(String input) {
+    return input
+        .replaceAll(r'\n', '\n')
+        .replaceAll(r'\r', ' ')
+        .replaceAll(r'\t', ' ')
+        .replaceAll(r'\(', '(')
+        .replaceAll(r'\)', ')')
+        .replaceAll(r'\\', '\\');
+  }
+
+  Future<void> _importFromFile() async {
+    setState(() => _importingFile = true);
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['txt', 'pdf'],
+        withData: true,
+      );
+
+      if (result == null || result.files.isEmpty) return;
+
+      final file = result.files.first;
+      final fileName = file.name;
+      final ext = (file.extension ?? '').toLowerCase();
+
+      List<int>? bytes = file.bytes;
+      if (bytes == null && file.path != null) {
+        bytes = await File(file.path!).readAsBytes();
+      }
+
+      if (bytes == null || bytes.isEmpty) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('파일 내용을 읽을 수 없어요. 다시 선택해 주세요.')),
+        );
+        return;
+      }
+
+      final extracted = ext == 'pdf'
+          ? _extractTextFromPdfBytes(bytes)
+          : utf8.decode(bytes, allowMalformed: true);
+
+      final chunks = _splitTextIntoStoryPages(extracted);
+      if (chunks.isEmpty) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              ext == 'pdf'
+                  ? '이 PDF는 이미지 스캔본이거나 글자 추출이 어려워요. TXT 파일이나 붙여넣기를 이용해 주세요.'
+                  : 'TXT 파일 안에 글이 비어 있어요.',
+            ),
+          ),
+        );
+        return;
+      }
+
+      _bulkPasteController.text = chunks.join('\n\n');
+      _applyChunksToPages(chunks, forceLong: true);
+
+      if (_titleController.text.trim().isEmpty) {
+        final titleFromFile = fileName.replaceAll(RegExp(r'\.(txt|pdf)$', caseSensitive: false), '');
+        _titleController.text = titleFromFile;
+      }
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('$fileName에서 ${chunks.length}페이지로 자동 나누기를 완료했어요!'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('파일 불러오기 중 문제가 생겼어요: $e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _importingFile = false);
+      }
+    }
+  }
+
+  void _splitBulkTextIntoPages() {
+    final raw = _bulkPasteController.text.trim();
+    if (raw.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('먼저 동화 글을 붙여넣어 주세요.')),
+      );
+      return;
+    }
+
+    final chunks = _splitTextIntoStoryPages(raw);
+    if (chunks.isEmpty) return;
+
+    _applyChunksToPages(chunks);
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('${chunks.length}페이지로 자동 나누기를 완료했어요!')),
@@ -240,6 +473,7 @@ class _AddBookScreenState extends State<AddBookScreen> {
       coverColor: _coverColor,
       pages: validPages,
       isCustom: true,
+      length: _selectedLength,
     );
 
     await widget.bookStorageService.addCustomBook(book);
@@ -260,7 +494,6 @@ class _AddBookScreenState extends State<AddBookScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // 카테고리 탭 (인물 / 동물 / 기타)
         Row(
           children: _categories.keys.map((category) {
             final isSelected = selectedCategory == category;
@@ -282,7 +515,6 @@ class _AddBookScreenState extends State<AddBookScreen> {
           }).toList(),
         ),
         const SizedBox(height: 10),
-        // 선택한 카테고리 내 그림 표시
         Wrap(
           spacing: 8,
           runSpacing: 8,
@@ -353,6 +585,31 @@ class _AddBookScreenState extends State<AddBookScreen> {
                     ),
                   ),
                   const SizedBox(height: 14),
+                  const Text(
+                    '동화 길이 구분',
+                    style: TextStyle(fontSize: 13, color: Colors.black87),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: StoryLength.values.map((len) {
+                      final selected = _selectedLength == len;
+                      return ChoiceChip(
+                        selected: selected,
+                        label: Text(
+                          len.fullLabel,
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: selected ? Colors.white : Colors.black87,
+                          ),
+                        ),
+                        selectedColor: len.badgeColor,
+                        onSelected: (_) => setState(() => _selectedLength = len),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 14),
                   Row(
                     children: [
                       const Text(
@@ -418,7 +675,7 @@ class _AddBookScreenState extends State<AddBookScreen> {
 
           const SizedBox(height: 14),
 
-          // 2. 전체 글 한 번에 붙여넣기 (선택)
+          // 2. TXT / PDF 파일 업로드 & 전체 글 붙여넣기 자동 분할
           Card(
             elevation: 0,
             color: const Color(0xFFFFF8E1),
@@ -431,15 +688,42 @@ class _AddBookScreenState extends State<AddBookScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    '간편 입력: 전체 글 한 번에 나누기',
+                    '간편 입력: 파일 업로드 · 자동 20페이지 분할',
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 4),
                   const Text(
-                    '문단 사이를 빈 줄(엔터 2번)로 띄워서 붙여넣으면 자동으로 페이지가 나뉘어요.',
+                    '전래동화 TXT·PDF 파일을 올리거나 전체 글을 붙여넣으면, 페이지당 약 30초 분량으로 최대 20페이지까지 장편으로 자동 나뉘어요.',
                     style: TextStyle(fontSize: 12, color: Colors.black54),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: FilledButton.icon(
+                      onPressed: _importingFile ? null : _importFromFile,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF795548),
+                      ),
+                      icon: _importingFile
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.upload_file_rounded),
+                      label: Text(
+                        _importingFile
+                            ? '파일 불러오는 중...'
+                            : 'TXT / PDF 파일 업로드 (장편)',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   TextField(
                     controller: _bulkPasteController,
                     maxLines: 4,
