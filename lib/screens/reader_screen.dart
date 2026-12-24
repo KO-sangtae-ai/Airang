@@ -11,6 +11,8 @@ import '../services/reading_progress_service.dart';
 import '../services/settings_service.dart';
 import '../services/translation_service.dart';
 import '../services/tts_service.dart';
+import '../services/narrator_photo_service.dart';
+import '../widgets/animated_narrator_avatar.dart';
 import '../widgets/highlight_story_text.dart';
 
 class ReaderScreen extends StatefulWidget {
@@ -52,6 +54,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   double _unlockProgress = 0.0;
   Timer? _unlockHoldTimer;
   final Map<int, String> _translatedPages = {};
+  Map<String, String> _narratorPhotos = {};
 
   Timer? _sleepTimer;
   int _sleepRemainingSeconds = 0;
@@ -71,6 +74,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
   Future<void> _initReaderState() async {
     await ReadingProgressService.instance.ensureLoaded();
     if (!mounted) return;
+    final photos = await NarratorPhotoService.instance.loadAllPhotos();
+    if (!mounted) return;
+    _narratorPhotos = photos;
     final savedPage = ReadingProgressService.instance.getLastPage(widget.book.id);
     final resumePage =
         (savedPage > 0 && savedPage < widget.book.pages.length) ? savedPage : 0;
@@ -137,6 +143,18 @@ class _ReaderScreenState extends State<ReaderScreen> {
         ),
       ),
     );
+  }
+
+  String? get _activeNarratorPhotoPath {
+    if (_selectedVoice == ReaderVoice.mom) {
+      return _narratorPhotos[NarratorPhotoService.keyMom] ??
+          _narratorPhotos[NarratorPhotoService.keyFamily];
+    }
+    if (_selectedVoice == ReaderVoice.dad) {
+      return _narratorPhotos[NarratorPhotoService.keyDad] ??
+          _narratorPhotos[NarratorPhotoService.keyFamily];
+    }
+    return _narratorPhotos[NarratorPhotoService.keyFamily];
   }
 
   String _formatRemaining(int seconds) {
@@ -954,19 +972,27 @@ class _ReaderScreenState extends State<ReaderScreen> {
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  Container(
-                                    width: 190,
-                                    height: 190,
-                                    decoration: BoxDecoration(
-                                      color: Colors.white.withOpacity(0.72),
-                                      shape: BoxShape.circle,
+                                  if (_activeNarratorPhotoPath != null)
+                                    AnimatedNarratorAvatar(
+                                      photoPath: _activeNarratorPhotoPath!,
+                                      isPlaying: _isPlaying,
+                                      accentColor: _selectedVoice.color,
+                                      pageEmoji: item.illustrationEmoji,
+                                    )
+                                  else
+                                    Container(
+                                      width: 190,
+                                      height: 190,
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withOpacity(0.72),
+                                        shape: BoxShape.circle,
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: Text(
+                                        item.illustrationEmoji,
+                                        style: const TextStyle(fontSize: 108),
+                                      ),
                                     ),
-                                    alignment: Alignment.center,
-                                    child: Text(
-                                      item.illustrationEmoji,
-                                      style: const TextStyle(fontSize: 108),
-                                    ),
-                                  ),
                                   const SizedBox(height: 24),
                                   HighlightStoryText(
                                     text: (_autoTranslate &&
