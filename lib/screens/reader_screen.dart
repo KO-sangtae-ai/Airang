@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
@@ -5,17 +7,22 @@ import '../l10n/app_strings.dart';
 import '../models/storybook.dart';
 import '../services/audio_service.dart';
 import '../services/bgm_service.dart';
+import '../services/reading_progress_service.dart';
 import '../services/settings_service.dart';
 import '../services/tts_service.dart';
 
 class ReaderScreen extends StatefulWidget {
   final StoryBook book;
   final AudioService audioService;
+  final List<StoryBook>? playlist;
+  final ReaderVoice? initialVoice;
 
   const ReaderScreen({
     super.key,
     required this.book,
     required this.audioService,
+    this.playlist,
+    this.initialVoice,
   });
 
   @override
@@ -30,16 +37,150 @@ class _ReaderScreenState extends State<ReaderScreen> {
   int _currentPage = 0;
   ReaderVoice _selectedVoice = ReaderVoice.aiFemale;
   bool _autoPlay = true;
+  bool _continuousPlay = true;
   bool _bedtimeDim = false;
   bool _isPlaying = false;
   bool _hasCurrentAudio = true;
 
+  Timer? _sleepTimer;
+  int _sleepRemainingSeconds = 0;
+  double _baseBgmVolume = 0.16;
+
   @override
   void initState() {
     super.initState();
+    if (widget.initialVoice != null) {
+      _selectedVoice = widget.initialVoice!;
+    }
     _pageController = PageController();
     WakelockPlus.enable();
-    _prepareAndPlayPage();
+    _initReaderState();
+  }
+
+  Future<void> _initReaderState() async {
+    await ReadingProgressService.instance.ensureLoaded();
+    if (!mounted) return;
+    final savedPage = ReadingProgressService.instance.getLastPage(widget.book.id);
+    final resumePage =
+        (savedPage > 0 && savedPage < widget.book.pages.length) ? savedPage : 0;
+
+    setState(() {
+      _continuousPlay = ReadingProgressService.instance.continuousPlay;
+      _currentPage = resumePage;
+    });
+
+    if (resumePage > 0 && _pageController.hasClients) {
+      _pageController.jumpToPage(resumePage);
+    }
+
+    if (resumePage > 0 && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 2),
+          content: Text('${resumePage + 1}페이지부터 이어서 들려드려요.'),
+        ),
+      );
+    }
+
+    await _prepareAndPlayPage();
+  }
+
+  void _handlePageFinished() {
+    if (!mounted) return;
+    setState(() => _isPlaying = false);
+    if (!_autoPlay) return;
+
+    if (_currentPage < widget.book.pages.length - 1) {
+      _goToPage(_currentPage + 1);
+      return;
+    }
+
+    // 마지막 페이지 완료 시 이어듣기 기록 초기화 후 연속 재생 처리
+    ReadingProgressService.instance.clearLastPage(widget.book.id);
+    if (_continuousPlay) {
+      _openNextBookInPlaylist();
+    }
+  }
+
+  Future<void> _openNextBookInPlaylist() async {
+    final list = widget.playlist;
+    if (list == null || list.length <= 1) return;
+    final currentIdx = list.indexWhere((b) => b.id == widget.book.id);
+    if (currentIdx == -1 || currentIdx >= list.length - 1) return;
+
+    final nextBook = list[currentIdx + 1];
+    await _stopAll();
+    if (!mounted) return;
+    await Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => ReaderScreen(
+          book: nextBook,
+          audioService: widget.audioService,
+          playlist: list,
+          initialVoice: _selectedVoice,
+        ),
+      ),
+    );
+  }
+
+  String _formatRemaining(int seconds) {
+    final m = (seconds ~/ 60).toString().padLeft(2, '0');
+    final s = (seconds % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  void _cancelSleepTimer() {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    if (_bgmService.isPlaying && _baseBgmVolume > 0) {
+      _bgmService.setVolume(_baseBgmVolume);
+    }
+    if (mounted) {
+      setState(() => _sleepRemainingSeconds = 0);
+    }
+  }
+
+  void _startSleepTimer(int minutes) {
+    _sleepTimer?.cancel();
+    if (minutes <= 0) {
+      _cancelSleepTimer();
+      return;
+    }
+    _baseBgmVolume = _bgmService.volume;
+    setState(() => _sleepRemainingSeconds = minutes * 60);
+
+    _sleepTimer = Timer.periodic(const Duration(seconds: 1), (timer) async {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      final next = _sleepRemainingSeconds - 1;
+      if (next <= 0) {
+        timer.cancel();
+        _sleepTimer = null;
+        await _stopAll();
+        await _bgmService.stop();
+        if (!mounted) return;
+        setState(() {
+          _sleepRemainingSeconds = 0;
+          _isPlaying = false;
+          _autoPlay = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('수면 타이머가 끝나 동화 읽기를 멈췄어요. 잘 자요!')),
+        );
+        return;
+      }
+
+      // 마지막 60초 동안 배경음 볼륨을 서서히 줄임 (페이드아웃)
+      if (next <= 60 && _bgmService.isPlaying) {
+        final ratio = next / 60.0;
+        final faded = (_baseBgmVolume * ratio).clamp(0.0, _baseBgmVolume);
+        await _bgmService.setVolume(faded == 0 ? 0.01 : faded);
+      }
+
+      setState(() => _sleepRemainingSeconds = next);
+    });
   }
 
   Future<void> _stopAll() async {
@@ -95,13 +236,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
         female: _selectedVoice == ReaderVoice.aiFemale,
         speechRate: dialect?.speechRate,
         pitch: dialect?.pitch,
-        onCompleted: () {
-          if (!mounted) return;
-          setState(() => _isPlaying = false);
-          if (_autoPlay && _currentPage < widget.book.pages.length - 1) {
-            _goToPage(_currentPage + 1);
-          }
-        },
+        onCompleted: _handlePageFinished,
       );
       return;
     }
@@ -112,13 +247,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
       widget.book.id,
       _currentPage,
       role,
-      onCompleted: () {
-        if (!mounted) return;
-        setState(() => _isPlaying = false);
-        if (_autoPlay && _currentPage < widget.book.pages.length - 1) {
-          _goToPage(_currentPage + 1);
-        }
-      },
+      onCompleted: _handlePageFinished,
     );
 
     if (!started && mounted) {
@@ -261,6 +390,115 @@ class _ReaderScreenState extends State<ReaderScreen> {
     );
   }
 
+  Future<void> _showSleepAndPlaylistSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFFFFFBF5),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final timerOptions = [0, 10, 20, 30];
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.black12,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      const Text(
+                        '수면 타이머',
+                        style: TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.bold),
+                      ),
+                      const Spacer(),
+                      if (_sleepRemainingSeconds > 0)
+                        Text(
+                          '남은 시간 ${_formatRemaining(_sleepRemainingSeconds)}',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF5E35B1),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    '종료 전 마지막 1분 동안 배경음이 서서히 작아져요.',
+                    style: TextStyle(fontSize: 12, color: Colors.black54),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: timerOptions.map((m) {
+                      final active = (m == 0 && _sleepRemainingSeconds == 0) ||
+                          (m > 0 &&
+                              _sleepRemainingSeconds > 0 &&
+                              (_sleepRemainingSeconds / 60).ceil() <= m &&
+                              (_sleepRemainingSeconds / 60).ceil() >
+                                  (m == 10 ? 0 : m - 10));
+                      return ChoiceChip(
+                        selected: active,
+                        label: Text(
+                          m == 0 ? '끄기' : '$m분',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: active ? Colors.white : Colors.black87,
+                          ),
+                        ),
+                        selectedColor: const Color(0xFF5E35B1),
+                        onSelected: (_) {
+                          _startSleepTimer(m);
+                          setSheetState(() {});
+                        },
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 16),
+                  const Divider(),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      '연속 재생 (다음 동화책 자동 듣기)',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    subtitle: const Text(
+                      '현재 동화책이 끝나면 서재의 다음 동화책으로 이어져요.',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    value: _continuousPlay,
+                    onChanged: (val) async {
+                      await ReadingProgressService.instance
+                          .setContinuousPlay(val);
+                      if (mounted) setState(() => _continuousPlay = val);
+                      setSheetState(() {});
+                    },
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _showBgmPicker() async {
     await showModalBottomSheet<void>(
       context: context,
@@ -341,6 +579,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                             divisions: 8,
                             label: '${(currentVolume * 100).round()}%',
                             onChanged: (val) async {
+                              _baseBgmVolume = val;
                               await _bgmService.setVolume(val);
                               setSheetState(() {});
                             },
@@ -361,6 +600,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   @override
   void dispose() {
+    _sleepTimer?.cancel();
     _stopAll();
     _ttsService.dispose();
     _bgmService.dispose();
@@ -399,27 +639,50 @@ class _ReaderScreenState extends State<ReaderScreen> {
                             icon: const Icon(Icons.arrow_back_rounded),
                           ),
                           const SizedBox(width: 8),
-                          FilledButton.icon(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: _selectedVoice.color,
-                              foregroundColor: Colors.white,
-                            ),
-                            onPressed: () => _showVoiceCategoryPicker(s),
-                            icon: Icon(_selectedVoice.icon, size: 18),
-                            label: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  _selectedVoice.localizedLabel(s),
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                  ),
+                          Flexible(
+                            child: FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: _selectedVoice.color,
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
                                 ),
-                                const Icon(Icons.arrow_drop_down_rounded),
-                              ],
+                              ),
+                              onPressed: () => _showVoiceCategoryPicker(s),
+                              icon: Icon(_selectedVoice.icon, size: 16),
+                              label: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      _selectedVoice.localizedLabel(s),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                  const Icon(Icons.arrow_drop_down_rounded,
+                                      size: 18),
+                                ],
+                              ),
                             ),
                           ),
                           const Spacer(),
+                          IconButton.filledTonal(
+                            tooltip: '수면 타이머 · 연속 재생',
+                            isSelected: _sleepRemainingSeconds > 0,
+                            onPressed: _showSleepAndPlaylistSheet,
+                            icon: Icon(
+                              _sleepRemainingSeconds > 0
+                                  ? Icons.timer_rounded
+                                  : Icons.timer_outlined,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
                           IconButton.filledTonal(
                             tooltip: '배경음',
                             isSelected: _bgmService.isPlaying,
@@ -465,6 +728,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
                         itemCount: pages.length,
                         onPageChanged: (index) {
                           setState(() => _currentPage = index);
+                          ReadingProgressService.instance
+                              .saveLastPage(widget.book.id, index);
                           _prepareAndPlayPage();
                         },
                         itemBuilder: (context, index) {
