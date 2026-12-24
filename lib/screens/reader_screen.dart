@@ -291,7 +291,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
       await _ttsService.speak(
         spokenText,
         locale: locale,
-        female: _selectedVoice == ReaderVoice.aiFemale,
+        female: _selectedVoice == ReaderVoice.aiFemale || dialect != null,
         speechRate: dialect?.speechRate,
         pitch: dialect?.pitch,
         volume: SettingsService.instance.maxOutputVolume,
@@ -895,6 +895,41 @@ class _ReaderScreenState extends State<ReaderScreen> {
                       ),
                     ),
 
+                    // 사투리 선택 시 현재 적용 지역 배지 표시
+                    if (_selectedVoice.dialect != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _selectedVoice.color.withOpacity(0.14),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.map_rounded,
+                                size: 14,
+                                color: _selectedVoice.color,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                '${_selectedVoice.dialect!.label} 사투리 어미·억양 적용 중',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: _selectedVoice.color,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+
                     // 다른 언어 선택 시 자동 번역 읽기 토글 배지
                     if (lang != AppLanguage.ko)
                       Padding(
@@ -994,38 +1029,51 @@ class _ReaderScreenState extends State<ReaderScreen> {
                                       ),
                                     ),
                                   const SizedBox(height: 24),
-                                  HighlightStoryText(
-                                    text: (_autoTranslate &&
-                                            lang != AppLanguage.ko &&
-                                            _translatedPages[index] != null)
-                                        ? _translatedPages[index]!
-                                        : item.text,
-                                    enabled: !(_autoTranslate &&
-                                        lang != AppLanguage.ko &&
-                                        _translatedPages[index] != null),
-                                    baseStyle: const TextStyle(
-                                      fontSize: 23,
-                                      height: 1.55,
-                                      fontWeight: FontWeight.w600,
-                                      color: Color(0xFF2E2A27),
-                                    ),
-                                    onWordTap: _speakSoundWord,
+                                  Builder(
+                                    builder: (context) {
+                                      final activeDialect = _selectedVoice.dialect;
+                                      final isTranslated = _autoTranslate &&
+                                          lang != AppLanguage.ko &&
+                                          activeDialect == null &&
+                                          _translatedPages[index] != null;
+                                      final displayText = activeDialect != null
+                                          ? activeDialect.transformText(item.text)
+                                          : (isTranslated
+                                              ? _translatedPages[index]!
+                                              : item.text);
+                                      final showOriginal =
+                                          (activeDialect != null || isTranslated) &&
+                                              displayText != item.text;
+
+                                      return Column(
+                                        children: [
+                                          HighlightStoryText(
+                                            text: displayText,
+                                            enabled: !isTranslated,
+                                            baseStyle: const TextStyle(
+                                              fontSize: 23,
+                                              height: 1.55,
+                                              fontWeight: FontWeight.w600,
+                                              color: Color(0xFF2E2A27),
+                                            ),
+                                            onWordTap: _speakSoundWord,
+                                          ),
+                                          if (showOriginal) ...[
+                                            const SizedBox(height: 8),
+                                            Text(
+                                              item.text,
+                                              textAlign: TextAlign.center,
+                                              style: const TextStyle(
+                                                fontSize: 13,
+                                                height: 1.4,
+                                                color: Colors.black45,
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      );
+                                    },
                                   ),
-                                  if (_autoTranslate &&
-                                      lang != AppLanguage.ko &&
-                                      _translatedPages[index] != null &&
-                                      _translatedPages[index] != item.text) ...[
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      item.text,
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(
-                                        fontSize: 13,
-                                        height: 1.4,
-                                        color: Colors.black45,
-                                      ),
-                                    ),
-                                  ],
                                   const SizedBox(height: 12),
                                   if (!_hasCurrentAudio)
                                     Container(
