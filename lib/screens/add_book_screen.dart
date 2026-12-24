@@ -7,6 +7,7 @@ import 'package:syncfusion_flutter_pdf/pdf.dart';
 
 import '../models/storybook.dart';
 import '../services/book_storage_service.dart';
+import '../services/illustration_matcher.dart';
 
 class _IconOption {
   final String emoji;
@@ -170,8 +171,32 @@ class _AddBookScreenState extends State<AddBookScreen> {
   }
 
   void _applyChunksToPages(List<String> chunks, {bool forceLong = false}) {
-    final fallbackList = _categories['기타']!;
     final limited = chunks.take(_maxLongPages).toList();
+
+    final matchedPages = <_DraftPage>[];
+    String? prevEmoji;
+    for (var i = 0; i < limited.length; i++) {
+      final matched = IllustrationMatcher.matchForText(
+        limited[i],
+        pageIndex: i,
+        previousEmoji: prevEmoji,
+      );
+      prevEmoji = matched.emoji;
+      matchedPages.add(
+        _DraftPage(
+          initialText: limited[i],
+          emoji: matched.emoji,
+          label: matched.label,
+          category: matched.category,
+        ),
+      );
+    }
+
+    // 제목 또는 첫 페이지 본문을 기준으로 표지 그림도 자동 추천
+    final coverSeed = _titleController.text.trim().isNotEmpty
+        ? '${_titleController.text.trim()} ${limited.first}'
+        : limited.first;
+    final coverMatch = IllustrationMatcher.matchForText(coverSeed);
 
     setState(() {
       for (final p in _pages) {
@@ -179,20 +204,12 @@ class _AddBookScreenState extends State<AddBookScreen> {
       }
       _pages
         ..clear()
-        ..addAll(
-          List.generate(
-            limited.length,
-            (i) {
-              final opt = fallbackList[i % fallbackList.length];
-              return _DraftPage(
-                initialText: limited[i],
-                emoji: opt.emoji,
-                label: opt.label,
-                category: '기타',
-              );
-            },
-          ),
-        );
+        ..addAll(matchedPages);
+      _coverEmoji = coverMatch.emoji;
+      _coverLabel = coverMatch.label;
+      if (_categories.containsKey(coverMatch.category)) {
+        _selectedCoverCategory = coverMatch.category;
+      }
       if (forceLong || limited.length > 7) {
         _selectedLength = StoryLength.long;
       }

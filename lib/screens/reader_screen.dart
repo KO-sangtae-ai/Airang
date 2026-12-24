@@ -4,6 +4,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../l10n/app_strings.dart';
 import '../models/storybook.dart';
 import '../services/audio_service.dart';
+import '../services/bgm_service.dart';
 import '../services/settings_service.dart';
 import '../services/tts_service.dart';
 
@@ -24,6 +25,7 @@ class ReaderScreen extends StatefulWidget {
 class _ReaderScreenState extends State<ReaderScreen> {
   late final PageController _pageController;
   final TtsService _ttsService = TtsService();
+  final BgmService _bgmService = BgmService();
 
   int _currentPage = 0;
   ReaderVoice _selectedVoice = ReaderVoice.aiFemale;
@@ -259,10 +261,109 @@ class _ReaderScreenState extends State<ReaderScreen> {
     );
   }
 
+  Future<void> _showBgmPicker() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFFFFFBF5),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final currentTrack = _bgmService.currentTrack;
+          final currentVolume = _bgmService.volume;
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.black12,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    '잔잔한 배경음 설정',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    '엄마·아빠 목소리 뒤에 작게 깔려 수면 분위기를 도와줘요.',
+                    style: TextStyle(fontSize: 13, color: Colors.black54),
+                  ),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: BgmTrack.values.map((track) {
+                      final selected = currentTrack == track;
+                      return ChoiceChip(
+                        selected: selected,
+                        avatar: Icon(
+                          track.icon,
+                          size: 18,
+                          color: selected ? Colors.white : Colors.brown,
+                        ),
+                        label: Text(
+                          track.label,
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: selected ? Colors.white : Colors.black87,
+                          ),
+                        ),
+                        selectedColor: const Color(0xFF7E57C2),
+                        onSelected: (_) async {
+                          await _bgmService.setTrack(track);
+                          setSheetState(() {});
+                          if (mounted) setState(() {});
+                        },
+                      );
+                    }).toList(),
+                  ),
+                  if (currentTrack != BgmTrack.none) ...[
+                    const SizedBox(height: 18),
+                    Row(
+                      children: [
+                        const Icon(Icons.volume_down_rounded, size: 20),
+                        Expanded(
+                          child: Slider(
+                            value: currentVolume,
+                            min: 0.05,
+                            max: 0.45,
+                            divisions: 8,
+                            label: '${(currentVolume * 100).round()}%',
+                            onChanged: (val) async {
+                              await _bgmService.setVolume(val);
+                              setSheetState(() {});
+                            },
+                          ),
+                        ),
+                        const Icon(Icons.volume_up_rounded, size: 20),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   void dispose() {
     _stopAll();
     _ttsService.dispose();
+    _bgmService.dispose();
     WakelockPlus.disable();
     _pageController.dispose();
     super.dispose();
@@ -319,6 +420,17 @@ class _ReaderScreenState extends State<ReaderScreen> {
                             ),
                           ),
                           const Spacer(),
+                          IconButton.filledTonal(
+                            tooltip: '배경음',
+                            isSelected: _bgmService.isPlaying,
+                            onPressed: _showBgmPicker,
+                            icon: Icon(
+                              _bgmService.isPlaying
+                                  ? Icons.music_note_rounded
+                                  : Icons.music_off_rounded,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
                           IconButton.filledTonal(
                             tooltip: s.autoPlayTooltip,
                             isSelected: _autoPlay,

@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -104,9 +108,108 @@ class _ParentRecordScreenState extends State<ParentRecordScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  '업데이트 전 [백업 복사]를 눌러 메모장이나 카카오톡 나와의 채팅에 붙여두면, '
-                  '새 버전을 설치한 뒤 언제든 복원할 수 있어요.',
+                  '동화책과 엄마·아빠 녹음 목소리 파일까지 한 번에 .zip 파일로 저장하거나 복원할 수 있어요.',
                   style: TextStyle(fontSize: 13, color: Colors.black87),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: () async {
+                      try {
+                        final exported = await widget.bookStorageService
+                            .exportFullBackupZipBytes();
+                        if (exported.bookCount == 0 &&
+                            exported.audioCount == 0) {
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('백업할 동화책이나 녹음 파일이 아직 없어요.'),
+                            ),
+                          );
+                          return;
+                        }
+                        final now = DateTime.now();
+                        final stamp =
+                            '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
+                        final savedPath = await FilePicker.platform.saveFile(
+                          dialogTitle: '전체 백업 파일 저장 (동화책 + 목소리)',
+                          fileName: 'airang_backup_$stamp.zip',
+                          type: FileType.custom,
+                          allowedExtensions: const ['zip'],
+                          bytes: Uint8List.fromList(exported.zipBytes),
+                        );
+                        if (savedPath == null || !mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              '전체 백업 저장 완료! (동화책 ${exported.bookCount}권 · 음성 ${exported.audioCount}개)',
+                            ),
+                          ),
+                        );
+                      } catch (e) {
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('전체 백업 저장에 실패했어요: $e'),
+                          ),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.folder_zip_rounded),
+                    label: const Text('전체 백업 저장 (.zip · 목소리 포함)'),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.tonalIcon(
+                    onPressed: () async {
+                      try {
+                        final picked = await FilePicker.platform.pickFiles(
+                          type: FileType.custom,
+                          allowedExtensions: const ['zip'],
+                          withData: true,
+                        );
+                        if (picked == null || picked.files.isEmpty) return;
+                        final file = picked.files.first;
+                        List<int>? bytes = file.bytes;
+                        if (bytes == null && file.path != null) {
+                          bytes = await File(file.path!).readAsBytes();
+                        }
+                        if (bytes == null || bytes.isEmpty) return;
+                        final result = await widget.bookStorageService
+                            .importFullBackupZipBytes(bytes);
+                        await _loadBooksAndCounts();
+                        if (!ctx.mounted) return;
+                        Navigator.of(ctx).pop();
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              '복원 완료! 동화책 ${result.addedBooks}권 · 음성 ${result.restoredAudioFiles}개',
+                            ),
+                          ),
+                        );
+                      } catch (e) {
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('백업 파일을 복원하지 못했어요: $e'),
+                          ),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.unarchive_rounded),
+                    label: const Text('전체 백업 복원 (.zip 불러오기)'),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const Divider(),
+                const SizedBox(height: 10),
+                const Text(
+                  '글자만 간단히 백업 (기존 방식)',
+                  style: TextStyle(fontSize: 13, color: Colors.black54),
                 ),
                 const SizedBox(height: 12),
                 SizedBox(
