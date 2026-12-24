@@ -25,6 +25,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   List<StoryBook> _books = [];
   String _searchQuery = '';
   StoryLength? _selectedLengthFilter;
+  bool _selectMode = false;
+  final List<String> _selectedBookIds = [];
   final Map<String, Map<VoiceRole, int>> _recordingCounts = {};
 
   List<StoryBook> get _filteredBooks {
@@ -98,7 +100,55 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
+  void _toggleSelectMode() {
+    setState(() {
+      _selectMode = !_selectMode;
+      if (!_selectMode) _selectedBookIds.clear();
+    });
+  }
+
+  void _toggleBookSelection(StoryBook book) {
+    setState(() {
+      if (_selectedBookIds.contains(book.id)) {
+        _selectedBookIds.remove(book.id);
+      } else {
+        _selectedBookIds.add(book.id);
+      }
+    });
+  }
+
+  Future<void> _startSelectedPlaylist() async {
+    if (_selectedBookIds.isEmpty) return;
+    final byId = {for (final b in _books) b.id: b};
+    final playlist = _selectedBookIds
+        .map((id) => byId[id])
+        .whereType<StoryBook>()
+        .toList();
+    if (playlist.isEmpty) return;
+
+    setState(() {
+      _selectMode = false;
+      _selectedBookIds.clear();
+    });
+
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ReaderScreen(
+          book: playlist.first,
+          audioService: _audioService,
+          playlist: playlist,
+          forceContinuousPlay: true,
+        ),
+      ),
+    );
+    await _reloadBooksAndCounts();
+  }
+
   Future<void> _openBook(StoryBook book) async {
+    if (_selectMode) {
+      _toggleBookSelection(book);
+      return;
+    }
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => ReaderScreen(
@@ -212,12 +262,41 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         ),
                       ),
                       const Spacer(),
+                      ActionChip(
+                        avatar: Icon(
+                          _selectMode
+                              ? Icons.close_rounded
+                              : Icons.playlist_play_rounded,
+                          size: 18,
+                          color: _selectMode
+                              ? const Color(0xFFD84315)
+                              : const Color(0xFF5E35B1),
+                        ),
+                        label: Text(
+                          _selectMode ? '취소' : '선택 듣기',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: _selectMode
+                                ? const Color(0xFFD84315)
+                                : const Color(0xFF5E35B1),
+                          ),
+                        ),
+                        onPressed: _toggleSelectMode,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
                       Text(
-                        _searchQuery.trim().isEmpty
-                            ? s.totalBooks(books.length)
-                            : s.searchResults(books.length),
+                        _selectMode
+                            ? '순서대로 들을 동화책을 눌러 주세요 (${_selectedBookIds.length}권 선택)'
+                            : (_searchQuery.trim().isEmpty
+                                ? s.totalBooks(books.length)
+                                : s.searchResults(books.length)),
                         style: const TextStyle(
-                            fontSize: 13, color: Colors.black54),
+                            fontSize: 12, color: Colors.black54),
                       ),
                     ],
                   ),
@@ -248,11 +327,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               final momCount = counts[VoiceRole.mom] ?? 0;
                               final dadCount = counts[VoiceRole.dad] ?? 0;
 
+                              final selIdx = _selectedBookIds.indexOf(book.id);
                               return _CompactBookCard(
                                 book: book,
                                 strings: s,
                                 momCount: momCount,
                                 dadCount: dadCount,
+                                selectMode: _selectMode,
+                                selectionOrder: selIdx >= 0 ? selIdx + 1 : null,
                                 onTap: () => _openBook(book),
                               );
                             },
@@ -262,6 +344,34 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ),
             ),
           ),
+          bottomNavigationBar: _selectMode
+              ? SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+                    child: SizedBox(
+                      height: 52,
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF5E35B1),
+                        ),
+                        onPressed: _selectedBookIds.isEmpty
+                            ? null
+                            : _startSelectedPlaylist,
+                        icon: const Icon(Icons.playlist_play_rounded),
+                        label: Text(
+                          _selectedBookIds.isEmpty
+                              ? '들을 동화책을 선택해 주세요'
+                              : '선택한 ${_selectedBookIds.length}권 연속 듣기 시작',
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              : null,
         );
       },
     );
@@ -273,6 +383,8 @@ class _CompactBookCard extends StatelessWidget {
   final AppStrings strings;
   final int momCount;
   final int dadCount;
+  final bool selectMode;
+  final int? selectionOrder;
   final VoidCallback onTap;
 
   const _CompactBookCard({
@@ -280,6 +392,8 @@ class _CompactBookCard extends StatelessWidget {
     required this.strings,
     required this.momCount,
     required this.dadCount,
+    required this.selectMode,
+    required this.selectionOrder,
     required this.onTap,
   });
 
@@ -295,6 +409,36 @@ class _CompactBookCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(20),
         child: Stack(
           children: [
+            if (selectMode)
+              Positioned(
+                top: 8,
+                left: 8,
+                child: Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: selectionOrder != null
+                        ? const Color(0xFF5E35B1)
+                        : Colors.white.withOpacity(0.9),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: const Color(0xFF5E35B1),
+                      width: 2,
+                    ),
+                  ),
+                  alignment: Alignment.center,
+                  child: selectionOrder != null
+                      ? Text(
+                          '$selectionOrder',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                          ),
+                        )
+                      : null,
+                ),
+              ),
             Positioned(
               top: 8,
               right: 8,
