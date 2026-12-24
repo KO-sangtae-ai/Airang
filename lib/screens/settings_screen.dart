@@ -21,6 +21,40 @@ class SettingsScreen extends StatelessWidget {
           body: ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
             children: [
+              // 귀 보호 최대 음량 제한 설정
+              ValueListenableBuilder<bool>(
+                valueListenable: SettingsService.instance.earSafeNotifier,
+                builder: (context, earSafe, _) {
+                  return Card(
+                    elevation: 0,
+                    color: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: SwitchListTile(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      secondary: const Icon(
+                        Icons.hearing_rounded,
+                        color: Color(0xFF43A047),
+                      ),
+                      title: const Text(
+                        '귀 보호 최대 음량 제한 (65%)',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      subtitle: const Text(
+                        '아기가 실수로 볼륨을 크게 올려도 동화·배경음 소리를 부드럽게 제한해요.',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                      value: earSafe,
+                      onChanged: (val) =>
+                          SettingsService.instance.setEarSafeLimit(val),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 18),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
                 child: Column(

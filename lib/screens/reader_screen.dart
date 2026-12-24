@@ -11,6 +11,7 @@ import '../services/reading_progress_service.dart';
 import '../services/settings_service.dart';
 import '../services/translation_service.dart';
 import '../services/tts_service.dart';
+import '../widgets/highlight_story_text.dart';
 
 class ReaderScreen extends StatefulWidget {
   final StoryBook book;
@@ -46,6 +47,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
   bool _hasCurrentAudio = true;
   bool _autoTranslate = false;
   bool _isTranslating = false;
+  bool _babyLocked = false;
+  bool _screenOffMode = false;
+  double _unlockProgress = 0.0;
+  Timer? _unlockHoldTimer;
   final Map<int, String> _translatedPages = {};
 
   Timer? _sleepTimer;
@@ -142,6 +147,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   void _cancelSleepTimer() {
     _sleepTimer?.cancel();
+    _unlockHoldTimer?.cancel();
     _sleepTimer = null;
     if (_bgmService.isPlaying && _baseBgmVolume > 0) {
       _bgmService.setVolume(_baseBgmVolume);
@@ -270,6 +276,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
         female: _selectedVoice == ReaderVoice.aiFemale,
         speechRate: dialect?.speechRate,
         pitch: dialect?.pitch,
+        volume: SettingsService.instance.maxOutputVolume,
         onCompleted: _handlePageFinished,
       );
       return;
@@ -281,6 +288,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
       widget.book.id,
       _currentPage,
       role,
+      volume: SettingsService.instance.maxOutputVolume,
       onCompleted: _handlePageFinished,
     );
 
@@ -424,6 +432,73 @@ class _ReaderScreenState extends State<ReaderScreen> {
     );
   }
 
+  Future<void> _speakSoundWord(String word) async {
+    if (_babyLocked) return;
+    await _stopAll();
+    if (!mounted) return;
+    setState(() => _isPlaying = false);
+    await _ttsService.speak(
+      word,
+      locale: 'ko-KR',
+      female: true,
+      speechRate: 0.34,
+      pitch: 1.08,
+      volume: SettingsService.instance.maxOutputVolume,
+    );
+  }
+
+  void _startUnlockHold() {
+    _unlockHoldTimer?.cancel();
+    const totalMs = 3000;
+    const stepMs = 50;
+    var elapsed = 0;
+    setState(() => _unlockProgress = 0.02);
+
+    _unlockHoldTimer = Timer.periodic(
+      const Duration(milliseconds: stepMs),
+      (timer) {
+        elapsed += stepMs;
+        if (!mounted) {
+          timer.cancel();
+          return;
+        }
+        if (elapsed >= totalMs) {
+          timer.cancel();
+          _unlockHoldTimer = null;
+          setState(() {
+            _babyLocked = false;
+            _unlockProgress = 0.0;
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              duration: Duration(seconds: 1),
+              content: Text('아기 잠금이 해제되었어요.'),
+            ),
+          );
+          return;
+        }
+        setState(() => _unlockProgress = elapsed / totalMs);
+      },
+    );
+  }
+
+  void _cancelUnlockHold() {
+    _unlockHoldTimer?.cancel();
+    _unlockHoldTimer = null;
+    if (mounted && _unlockProgress > 0) {
+      setState(() => _unlockProgress = 0.0);
+    }
+  }
+
+  void _toggleScreenOffMode(bool enable) {
+    setState(() => _screenOffMode = enable);
+    if (enable) {
+      WakelockPlus.disable();
+    } else {
+      WakelockPlus.enable();
+    }
+  }
+
   Future<void> _showSleepAndPlaylistSheet() async {
     await showModalBottomSheet<void>(
       context: context,
@@ -523,6 +598,51 @@ class _ReaderScreenState extends State<ReaderScreen> {
                       if (mounted) setState(() => _continuousPlay = val);
                       setSheetState(() {});
                     },
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      '귀 보호 최대 음량 제한 (65%)',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    subtitle: const Text(
+                      '갑작스러운 큰 소리로부터 아이 귀를 보호해요.',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    value: SettingsService.instance.earSafeLimit,
+                    onChanged: (val) async {
+                      await SettingsService.instance.setEarSafeLimit(val);
+                      await widget.audioService
+                          .setVolume(SettingsService.instance.maxOutputVolume);
+                      setSheetState(() {});
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            setState(() => _babyLocked = true);
+                          },
+                          icon: const Icon(Icons.lock_rounded, size: 18),
+                          label: const Text('아기 잠금 켜기'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            _toggleScreenOffMode(true);
+                          },
+                          icon: const Icon(Icons.visibility_off_rounded,
+                              size: 18),
+                          label: const Text('화면 끄고 듣기'),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -653,7 +773,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
       builder: (context, lang, _) {
         final s = AppStrings(lang);
 
-        return Scaffold(
+        return PopScope(
+          canPop: !_babyLocked && !_screenOffMode,
+          child: Scaffold(
           backgroundColor: page.backgroundColor,
           body: Stack(
             children: [
@@ -808,6 +930,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     // 본문 페이지 뷰 (그림 탭하면 다시 듣기)
                     Expanded(
                       child: PageView.builder(
+                        physics: _babyLocked
+                            ? const NeverScrollableScrollPhysics()
+                            : null,
                         controller: _pageController,
                         itemCount: pages.length,
                         onPageChanged: (index) {
@@ -843,19 +968,22 @@ class _ReaderScreenState extends State<ReaderScreen> {
                                     ),
                                   ),
                                   const SizedBox(height: 24),
-                                  Text(
-                                    (_autoTranslate &&
+                                  HighlightStoryText(
+                                    text: (_autoTranslate &&
                                             lang != AppLanguage.ko &&
                                             _translatedPages[index] != null)
                                         ? _translatedPages[index]!
                                         : item.text,
-                                    textAlign: TextAlign.center,
-                                    style: const TextStyle(
+                                    enabled: !(_autoTranslate &&
+                                        lang != AppLanguage.ko &&
+                                        _translatedPages[index] != null),
+                                    baseStyle: const TextStyle(
                                       fontSize: 23,
-                                      height: 1.5,
+                                      height: 1.55,
                                       fontWeight: FontWeight.w600,
                                       color: Color(0xFF2E2A27),
                                     ),
+                                    onWordTap: _speakSoundWord,
                                   ),
                                   if (_autoTranslate &&
                                       lang != AppLanguage.ko &&
@@ -970,7 +1098,115 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     ),
                   ),
                 ),
+              // 아기 터치 잠금 오버레이 (3초 길게 눌러야 해제)
+              if (_babyLocked)
+                Positioned.fill(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {},
+                    child: Container(
+                      color: Colors.black.withOpacity(0.08),
+                      alignment: Alignment.topCenter,
+                      padding: const EdgeInsets.only(top: 56),
+                      child: GestureDetector(
+                        onTapDown: (_) => _startUnlockHold(),
+                        onTapUp: (_) => _cancelUnlockHold(),
+                        onTapCancel: _cancelUnlockHold,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withOpacity(0.72),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: _unlockProgress > 0
+                                    ? CircularProgressIndicator(
+                                        value: _unlockProgress,
+                                        strokeWidth: 2.5,
+                                        color: Colors.amberAccent,
+                                      )
+                                    : const Icon(
+                                        Icons.lock_rounded,
+                                        color: Colors.white,
+                                        size: 18,
+                                      ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                _unlockProgress > 0
+                                    ? '계속 누르고 있으면 풀려요...'
+                                    : '아기 잠금 중 · 3초 길게 눌러 해제',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              // 차량·유모차·수면용 화면 끄고 듣기 (OLED 블랙 눈 보호)
+              if (_screenOffMode)
+                Positioned.fill(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onDoubleTap: () => _toggleScreenOffMode(false),
+                    child: Container(
+                      color: Colors.black,
+                      alignment: Alignment.center,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.bedtime_rounded,
+                            color: Colors.white.withOpacity(0.28),
+                            size: 44,
+                          ),
+                          const SizedBox(height: 14),
+                          Text(
+                            '소리만 재생 중이에요',
+                            style: TextStyle(
+                              color: Colors.white.withOpacity(0.36),
+                              fontSize: 16,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            '화면을 두 번 톡톡 누르면 켜져요',
+                            style: TextStyle(
+                              color: Colors.white.withOpacity(0.24),
+                              fontSize: 13,
+                            ),
+                          ),
+                          if (_sleepRemainingSeconds > 0) ...[
+                            const SizedBox(height: 12),
+                            Text(
+                              '수면 타이머 ${_formatRemaining(_sleepRemainingSeconds)}',
+                              style: TextStyle(
+                                color: Colors.white.withOpacity(0.26),
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
             ],
+          ),
           ),
         );
       },
