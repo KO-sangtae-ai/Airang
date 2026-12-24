@@ -8,6 +8,8 @@ import 'package:record/record.dart';
 
 import '../models/storybook.dart';
 
+/// 녹음, 로컬 파일 저장, 재생을 전담하는 오디오 서비스.
+/// 저장 경로 규칙: {앱 문서 폴더}/recordings/{bookId}/page_{pageIndex}_{voiceRole}.(m4a|wav)
 class AudioService {
   final AudioRecorder _recorder = AudioRecorder();
   final AudioPlayer _player = AudioPlayer();
@@ -122,19 +124,25 @@ class AudioService {
     return path;
   }
 
+  Future<void> setVolume(double volume) async {
+    await _player.setVolume(volume.clamp(0.0, 1.0));
+  }
+
   Future<bool> playRecording(
     String bookId,
     int pageIndex,
     VoiceRole role, {
+    double volume = 1.0,
     void Function()? onCompleted,
   }) async {
     final path = await _findExistingPath(bookId, pageIndex, role);
     if (path == null) return false;
-    return playFilePath(path, onCompleted: onCompleted);
+    return playFilePath(path, volume: volume, onCompleted: onCompleted);
   }
 
   Future<bool> playFilePath(
     String path, {
+    double volume = 1.0,
     void Function()? onCompleted,
   }) async {
     await stopPlayback();
@@ -142,6 +150,7 @@ class AudioService {
     if (!file.existsSync() || file.lengthSync() == 0) return false;
 
     await _player.setFilePath(path);
+    await _player.setVolume(volume.clamp(0.0, 1.0));
 
     _playerStateSub?.cancel();
     _playerStateSub = _player.playerStateStream.listen((state) {

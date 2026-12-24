@@ -68,6 +68,7 @@ class TtsService {
     bool female = true,
     double? speechRate,
     double? pitch,
+    double? volume,
     void Function()? onCompleted,
   }) async {
     await _ensureInit();
@@ -92,6 +93,7 @@ class TtsService {
       } catch (_) {}
     }
 
+    await _tts.setVolume((volume ?? 1.0).clamp(0.0, 1.0));
     await _tts.setSpeechRate(speechRate ?? 0.44);
     await _tts.setPitch(pitch ?? (female ? 1.12 : 0.78));
 
