@@ -7,16 +7,31 @@ enum StoryLength {
   short,
   long;
 
-  String get label => this == StoryLength.short ? '단편' : '장편';
+  String get label {
+    switch (this) {
+      case StoryLength.short:
+        return '단편';
+      case StoryLength.long:
+        return '장편';
+    }
+  }
 
-  Color get color =>
-      this == StoryLength.short ? const Color(0xFF43A047) : const Color(0xFF5E35B1);
+  String get fullLabel {
+    switch (this) {
+      case StoryLength.short:
+        return '단편 (짧은 동화)';
+      case StoryLength.long:
+        return '장편 (최대 20쪽)';
+    }
+  }
 
-  Color get lightColor =>
-      this == StoryLength.short ? const Color(0xFFE8F5E9) : const Color(0xFFEDE7F6);
-
-  static StoryLength fromKey(String? key) {
-    return key == 'long' ? StoryLength.long : StoryLength.short;
+  Color get badgeColor {
+    switch (this) {
+      case StoryLength.short:
+        return const Color(0xFF43A047);
+      case StoryLength.long:
+        return const Color(0xFF5E35B1);
+    }
   }
 }
 
@@ -213,6 +228,7 @@ class StoryBook {
   final Color coverColor;
   final List<StoryPage> pages;
   final bool isCustom;
+  final StoryLength? _lengthOverride;
 
   const StoryBook({
     required this.id,
@@ -222,7 +238,12 @@ class StoryBook {
     required this.coverColor,
     required this.pages,
     this.isCustom = false,
-  });
+    StoryLength? length,
+  }) : _lengthOverride = length;
+
+  StoryLength get length =>
+      _lengthOverride ??
+      (pages.length > 7 ? StoryLength.long : StoryLength.short);
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -232,17 +253,29 @@ class StoryBook {
         'coverColor': coverColor.value,
         'pages': pages.map((p) => p.toJson()).toList(),
         'isCustom': isCustom,
+        'length': length.name,
       };
 
-  factory StoryBook.fromJson(Map<String, dynamic> json) => StoryBook(
-        id: json['id'] as String,
-        title: json['title'] as String,
-        subtitle: (json['subtitle'] as String?) ?? '',
-        coverEmoji: (json['coverEmoji'] as String?) ?? '📘',
-        coverColor: Color((json['coverColor'] as num).toInt()),
-        pages: (json['pages'] as List<dynamic>)
-            .map((e) => StoryPage.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        isCustom: (json['isCustom'] as bool?) ?? true,
-      );
+  factory StoryBook.fromJson(Map<String, dynamic> json) {
+    final pages = (json['pages'] as List<dynamic>)
+        .map((e) => StoryPage.fromJson(e as Map<String, dynamic>))
+        .toList();
+    final lengthName = json['length'] as String?;
+    StoryLength? parsedLength;
+    if (lengthName == StoryLength.long.name) {
+      parsedLength = StoryLength.long;
+    } else if (lengthName == StoryLength.short.name) {
+      parsedLength = StoryLength.short;
+    }
+    return StoryBook(
+      id: json['id'] as String,
+      title: json['title'] as String,
+      subtitle: (json['subtitle'] as String?) ?? '',
+      coverEmoji: (json['coverEmoji'] as String?) ?? '📘',
+      coverColor: Color((json['coverColor'] as num).toInt()),
+      pages: pages,
+      isCustom: (json['isCustom'] as bool?) ?? true,
+      length: parsedLength,
+    );
+  }
 }
