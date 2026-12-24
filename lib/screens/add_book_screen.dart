@@ -45,7 +45,8 @@ class _DraftPage {
 
 class _AddBookScreenState extends State<AddBookScreen> {
   static const int _maxLongPages = 20;
-  static const int _targetCharsPerPage = 180;
+  static const int _targetCharsPerPage = 100;
+  static const int _maxSentencesPerPage = 3;
 
   static const Map<String, List<_IconOption>> _categories = {
     '인물': [
@@ -205,40 +206,52 @@ class _AddBookScreenState extends State<AddBookScreen> {
         .trim();
     if (normalized.isEmpty) return [];
 
-    // 1순위: 빈 줄(문단) 기준 나누기
-    final paragraphs = normalized
-        .split(RegExp(r'\n\s*\n+'))
-        .map((e) => e.replaceAll(RegExp(r'[ \t]+'), ' ').trim())
-        .where((e) => e.isNotEmpty)
-        .toList();
+    // PDF 줄바꿈으로 쪼개진 문장을 자연스럽게 이어 붙이기
+    final collapsed = normalized
+        .replaceAll(RegExp(r'\n{2,}'), '\n')
+        .replaceAll(RegExp(r'[ \t]+'), ' ')
+        .split('\n')
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .join(' ')
+        .trim();
 
-    if (paragraphs.length >= 2 && paragraphs.length <= _maxLongPages) {
-      return paragraphs;
+    if (collapsed.length <= _targetCharsPerPage) {
+      return [collapsed];
     }
 
-    // 2순위: 문단 수가 너무 많거나 1덩어리면 페이지당 약 30초 분량(약 180자)으로 묶어 최대 20쪽 분할
-    final mergedText = paragraphs.join(' ');
-    if (mergedText.length <= _targetCharsPerPage) {
-      return [mergedText];
-    }
-
-    final sentences = mergedText
-        .split(RegExp(r'(?<=[.!?…。！？])\s+'))
+    // 문장 종결부호(. ! ? … 및 닫는 따옴표) 기준으로 세밀하게 분리
+    final sentences = collapsed
+        .split(RegExp(r'(?<=[.!?…。！？]["”’\x27)]?)\s+'))
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty)
         .toList();
 
+    // 문장부호가 거의 없는 원고라면 길이 기준으로 먼저 나눔
+    if (sentences.length <= 2 && collapsed.length > _targetCharsPerPage * 2) {
+      return _splitEvenlyByLength(collapsed, _targetCharsPerPage);
+    }
+
+    // 유아가 듣기 좋게 페이지당 약 2~3문장(약 100자 안팎)으로 묶기
     final pages = <String>[];
     final buffer = StringBuffer();
+    var sentenceCount = 0;
 
     for (final sentence in sentences) {
-      if (buffer.isNotEmpty &&
-          buffer.length + sentence.length + 1 > _targetCharsPerPage) {
+      final wouldExceedChars = buffer.isNotEmpty &&
+          buffer.length + sentence.length + 1 > _targetCharsPerPage;
+      final wouldExceedSentences =
+          buffer.isNotEmpty && sentenceCount >= _maxSentencesPerPage;
+
+      if (wouldExceedChars || wouldExceedSentences) {
         pages.add(buffer.toString().trim());
         buffer.clear();
+        sentenceCount = 0;
       }
+
       if (buffer.isNotEmpty) buffer.write(' ');
       buffer.write(sentence);
+      sentenceCount++;
     }
     if (buffer.isNotEmpty) {
       pages.add(buffer.toString().trim());
@@ -246,26 +259,51 @@ class _AddBookScreenState extends State<AddBookScreen> {
 
     if (pages.length <= _maxLongPages) return pages;
 
-    // 20쪽을 초과하면 균등 분배로 정확히 20쪽 안에 맞춤
-    final totalLen = mergedText.length;
-    final chunkSize = (totalLen / _maxLongPages).ceil();
+    // 20쪽을 초과하면 문장 경계를 유지하면서 최대 20쪽으로 균등 분배
+    final targetChunk = (collapsed.length / _maxLongPages).ceil();
     final balanced = <String>[];
-    var start = 0;
-    while (start < totalLen && balanced.length < _maxLongPages) {
-      var end = start + chunkSize;
-      if (end >= totalLen) {
-        balanced.add(mergedText.substring(start).trim());
-        break;
+    final bBuf = StringBuffer();
+    for (final sentence in sentences) {
+      if (bBuf.isNotEmpty &&
+          bBuf.length + sentence.length + 1 > targetChunk &&
+          balanced.length < _maxLongPages - 1) {
+        balanced.add(bBuf.toString().trim());
+        bBuf.clear();
       }
-      final spaceIdx = mergedText.lastIndexOf(' ', end);
-      if (spaceIdx > start + (chunkSize ~/ 2)) {
-        end = spaceIdx;
-      }
-      final piece = mergedText.substring(start, end).trim();
-      if (piece.isNotEmpty) balanced.add(piece);
-      start = end + 1;
+      if (bBuf.isNotEmpty) bBuf.write(' ');
+      bBuf.write(sentence);
+    }
+    if (bBuf.isNotEmpty) {
+      balanced.add(bBuf.toString().trim());
     }
     return balanced;
+  }
+
+  List<String> _splitEvenlyByLength(String text, int chunkSize) {
+    final result = <String>[];
+    var start = 0;
+    final maxTotal = text.length;
+    final effectiveSize =
+        (maxTotal / _maxLongPages).ceil() > chunkSize
+            ? (maxTotal / _maxLongPages).ceil()
+            : chunkSize;
+
+    while (start < maxTotal && result.length < _maxLongPages) {
+      var end = start + effectiveSize;
+      if (end >= maxTotal || result.length == _maxLongPages - 1) {
+        final tail = text.substring(start).trim();
+        if (tail.isNotEmpty) result.add(tail);
+        break;
+      }
+      final spaceIdx = text.lastIndexOf(' ', end);
+      if (spaceIdx > start + (effectiveSize ~/ 2)) {
+        end = spaceIdx;
+      }
+      final piece = text.substring(start, end).trim();
+      if (piece.isNotEmpty) result.add(piece);
+      start = end + 1;
+    }
+    return result;
   }
 
   /// Syncfusion 순수 Dart PDF 추출기 (한글 CMap/ToUnicode·압축 스트림 지원)
