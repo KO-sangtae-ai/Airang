@@ -1,7 +1,7 @@
 name: parent_storybook_app
-description: 다국어(8개국어) 지원 & 한국어 지역 사투리 음성 + TXT/PDF 업로드 동화책 앱 (v10)
+description: 다국어(8개국어) 지원 & 한국어 지역 사투리 음성 + TXT/PDF 업로드 동화책 앱 (v10.1)
 publish_to: 'none'
-version: 10.0.0+10
+version: 10.0.1+11
 
 environment:
   sdk: '>=3.5.0 <4.0.0'
@@ -17,6 +17,7 @@ dependencies:
   permission_handler: ^11.3.1
   wakelock_plus: ^1.2.8
   file_picker: ^10.3.3
+  syncfusion_flutter_pdf: ^29.1.41
 
 dev_dependencies:
   flutter_test:
