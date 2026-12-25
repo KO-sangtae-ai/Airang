@@ -85,6 +85,51 @@ class VoiceCloneService {
     );
   }
 
+  /// 지인(일반 사용자)에게 노출되는 서버 오류를 친절한 안내 문구로 바꿉니다.
+  static String friendlyErrorMessage(Object error) {
+    final msg = error.toString();
+    if (msg.contains('1033') ||
+        msg.contains('(530)') ||
+        msg.contains('(502)') ||
+        msg.contains('Failed host lookup') ||
+        msg.contains('SocketException') ||
+        msg.contains('Connection refused') ||
+        msg.contains('TimeoutException')) {
+      return '지금은 AI 음성 서버가 쉬고 있어요. 기본 AI 음성(8개국어·사투리)이나 엄마·아빠 직접 녹음을 이용해 주세요.';
+    }
+    if (msg.contains('샘플을 녹음해 주세요')) {
+      return msg.replaceFirst('Bad state: ', '');
+    }
+    return 'AI 음성을 만들지 못했어요. 잠시 후 다시 시도하거나 직접 녹음을 이용해 주세요.';
+  }
+
+  /// 현재 Colab 서버가 켜져 있는지(/health) 확인합니다. 끊겨 있으면 자동 동기화 채널에서 한 번 더 찾아봅니다.
+  Future<bool> checkServerOnline() async {
+    var url = await loadServerUrl();
+    if (url.isNotEmpty && await _pingHealth(url)) {
+      return true;
+    }
+    final refreshed = await fetchLatestServerUrlFromSync();
+    if (refreshed != null && refreshed.isNotEmpty) {
+      return _pingHealth(refreshed);
+    }
+    return false;
+  }
+
+  Future<bool> _pingHealth(String serverUrl) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
+    try {
+      final uri = Uri.parse('$serverUrl/health');
+      final req = await client.getUrl(uri);
+      final res = await req.close().timeout(const Duration(seconds: 5));
+      return res.statusCode == 200;
+    } catch (_) {
+      return false;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   /// 무료 ntfy.sh 채널에서 Colab이 자동 업로드한 가장 최근 서버 주소를 읽어와 저장합니다.
   Future<String?> fetchLatestServerUrlFromSync() async {
     final channel = await loadSyncChannel();
