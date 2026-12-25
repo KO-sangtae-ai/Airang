@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -661,13 +662,27 @@ class _ParentBookRecordScreenState extends State<ParentBookRecordScreen> {
       _cloning = true;
       _cloneStatus = '${role.label} AI 음성 준비 중...';
     });
+    await WakelockPlus.enable();
 
     try {
       final pages = widget.book.pages;
+      var generatedCount = 0;
+      var skippedCount = 0;
+
       for (var i = 0; i < pages.length; i++) {
         if (!mounted) return;
+        final exists = await widget.audioService.hasRecording(
+          widget.book.id,
+          pages[i].index,
+          role,
+        );
+        if (exists) {
+          skippedCount++;
+          continue;
+        }
         setState(() {
-          _cloneStatus = '${role.label} AI 음성 생성 중 (${i + 1}/${pages.length})...';
+          _cloneStatus =
+              '${role.label} AI 음성 이어서 생성 중 (${i + 1}/${pages.length})...';
         });
         await widget.voiceCloneService.clonePage(
           audioService: widget.audioService,
@@ -676,13 +691,18 @@ class _ParentBookRecordScreenState extends State<ParentBookRecordScreen> {
           text: pages[i].text,
           role: role,
         );
+        generatedCount++;
+        await _refreshStatus();
       }
       await _refreshStatus();
       if (!mounted) return;
+      final message = generatedCount == 0
+          ? '${role.label} AI 음성이 이미 모든 페이지(${pages.length}쪽)에 있어요!'
+          : skippedCount > 0
+              ? '${role.label} AI 음성 $generatedCount쪽을 이어서 생성했어요! (기존 $skippedCount쪽 유지)'
+              : '${role.label} AI 동화 음성 $generatedCount쪽을 모두 생성했어요!';
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('${role.label} AI 동화 음성 ${pages.length}쪽을 모두 생성했어요!'),
-        ),
+        SnackBar(content: Text(message)),
       );
     } catch (e) {
       if (!mounted) return;
@@ -690,6 +710,7 @@ class _ParentBookRecordScreenState extends State<ParentBookRecordScreen> {
         SnackBar(content: Text('생성 실패: $e')),
       );
     } finally {
+      await WakelockPlus.disable();
       if (mounted) {
         setState(() {
           _cloning = false;
