@@ -11,7 +11,7 @@ class AuthService {
 
   /// 나만의 비밀 시드와 관리자 PIN (빌드 전에 원하시는 값으로 바꿔 사용하세요)
   static const String _masterSecret = '!!hgbr0501';
-  static const String ownerPin = '!!hgbr0501';
+  static const String ownerPin = '203007';
 
   static const String _upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
   static const String _lower = 'abcdefghijkmnopqrstuvwxyz';
