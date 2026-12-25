@@ -707,7 +707,10 @@ class _ParentBookRecordScreenState extends State<ParentBookRecordScreen> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('생성 실패: $e')),
+        SnackBar(
+          content: Text(VoiceCloneService.friendlyErrorMessage(e)),
+          duration: const Duration(seconds: 4),
+        ),
       );
     } finally {
       await WakelockPlus.disable();

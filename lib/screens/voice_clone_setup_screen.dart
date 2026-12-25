@@ -4,9 +4,10 @@ import 'package:flutter/material.dart';
 
 import '../models/storybook.dart';
 import '../services/audio_service.dart';
+import '../services/auth_service.dart';
 import '../services/voice_clone_service.dart';
 
-/// 무료 오픈소스 AI 음성 복제용 10초 부모 목소리 샘플 & 서버 주소 설정 화면
+/// 무료 오픈소스 AI 음성 복제용 10초 부모 목소리 샘플 & 관리자 전용 서버 설정 화면
 class VoiceCloneSetupScreen extends StatefulWidget {
   final AudioService audioService;
   final VoiceCloneService voiceCloneService;
@@ -24,12 +25,18 @@ class VoiceCloneSetupScreen extends StatefulWidget {
 class _VoiceCloneSetupScreenState extends State<VoiceCloneSetupScreen> {
   final _urlController = TextEditingController();
   final _channelController = TextEditingController();
-  bool _syncing = false;
+  final AuthService _authService = AuthService();
+
   final Map<VoiceRole, bool> _hasSample = {};
   VoiceRole? _recordingRole;
   VoiceRole? _playingRole;
   int _recordSeconds = 0;
   Timer? _timer;
+
+  bool _adminUnlocked = false;
+  bool _checkingServer = false;
+  bool? _serverOnline;
+  bool _syncing = false;
 
   @override
   void initState() {
@@ -49,6 +56,61 @@ class _VoiceCloneSetupScreenState extends State<VoiceCloneSetupScreen> {
       _hasSample[VoiceRole.mom] = mom;
       _hasSample[VoiceRole.dad] = dad;
     });
+    _checkServer();
+  }
+
+  Future<void> _checkServer() async {
+    setState(() => _checkingServer = true);
+    final online = await widget.voiceCloneService.checkServerOnline();
+    if (!mounted) return;
+    setState(() {
+      _checkingServer = false;
+      _serverOnline = online;
+    });
+  }
+
+  Future<void> _unlockAdminSettings() async {
+    final pinController = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('관리자 설정 열기'),
+        content: TextField(
+          controller: pinController,
+          keyboardType: TextInputType.number,
+          obscureText: true,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: '관리자 PIN',
+            hintText: '관리자 전용 번호를 입력하세요',
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('취소'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx)
+                .pop(_authService.verifyOwnerPin(pinController.text)),
+            child: const Text('확인'),
+          ),
+        ],
+      ),
+    );
+    pinController.dispose();
+
+    if (!mounted) return;
+    if (ok == true) {
+      setState(() => _adminUnlocked = true);
+    } else if (ok == false) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('관리자 PIN이 일치하지 않아요.')),
+      );
+    }
   }
 
   Future<void> _saveUrl() async {
@@ -58,6 +120,7 @@ class _VoiceCloneSetupScreenState extends State<VoiceCloneSetupScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('AI 음성 서버 설정이 저장됐어요.')),
     );
+    await _checkServer();
   }
 
   Future<void> _autoFetchUrl() async {
@@ -69,8 +132,9 @@ class _VoiceCloneSetupScreenState extends State<VoiceCloneSetupScreen> {
     if (found != null) {
       setState(() => _urlController.text = found);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('최신 Colab 주소를 자동으로 가져왔어요!')),
+        const SnackBar(content: Text('최신 Colab 주소를 자동으로 가져왔어요!')),
       );
+      await _checkServer();
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -157,6 +221,10 @@ class _VoiceCloneSetupScreenState extends State<VoiceCloneSetupScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final statusColor = _serverOnline == true
+        ? const Color(0xFF2E7D32)
+        : Colors.black54;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('AI 목소리 샘플 (10초)'),
@@ -165,6 +233,66 @@ class _VoiceCloneSetupScreenState extends State<VoiceCloneSetupScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
         children: [
+          // 모든 사용자용: AI 서버 현재 상태 카드
+          Card(
+            elevation: 0,
+            color: _serverOnline == true
+                ? const Color(0xFFE8F5E9)
+                : const Color(0xFFF5F5F5),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Row(
+                children: [
+                  Icon(
+                    _serverOnline == true
+                        ? Icons.cloud_done_rounded
+                        : Icons.cloud_off_rounded,
+                    color: statusColor,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _checkingServer
+                              ? 'AI 음성 서버 상태 확인 중...'
+                              : (_serverOnline == true
+                                  ? 'AI 음성 서버 연결됨'
+                                  : 'AI 음성 서버 휴식 중'),
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                            color: statusColor,
+                          ),
+                        ),
+                        Text(
+                          _serverOnline == true
+                              ? '동화책 화면에서 AI 전체생성을 바로 쓸 수 있어요.'
+                              : '서버가 쉬는 중에도 직접 녹음·기본 AI 음성은 정상 작동해요.',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Colors.black54,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: _checkingServer ? null : _checkServer,
+                    icon: const Icon(Icons.refresh_rounded),
+                    tooltip: '상태 다시 확인',
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 12),
+
           Card(
             elevation: 0,
             color: const Color(0xFFFFF8E1),
@@ -184,91 +312,129 @@ class _VoiceCloneSetupScreenState extends State<VoiceCloneSetupScreen> {
                   Text(
                     '"안녕하세요. 오늘은 재미있는 동화책을 함께 읽어볼까요? '
                     '반짝반짝 별빛 아래서 따뜻하고 포근한 꿈을 꾸어요."',
-                    style: TextStyle(fontSize: 14, height: 1.5),
+                    style: TextStyle(fontSize: 13, height: 1.5),
                   ),
                   SizedBox(height: 6),
                   Text(
-                    '조용한 곳에서 8~15초 정도 또렷하게 녹음할수록 AI 목소리가 자연스러워져요.',
-                    style: TextStyle(fontSize: 12, color: Colors.black54),
+                    '※ 내 10초 샘플은 이 휴대폰 내부에만 저장됩니다.',
+                    style: TextStyle(fontSize: 11, color: Colors.black54),
                   ),
                 ],
               ),
             ),
           ),
+
           const SizedBox(height: 12),
-          for (final role in VoiceRole.values) ...[
-            _buildSampleCard(role),
-            const SizedBox(height: 12),
-          ],
-          Card(
-            elevation: 0,
-            color: Colors.white,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    '무료 오픈소스 AI 서버 주소 (XTTS-v2)',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                  ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    '함께 드린 Colab 노트북이나 내 PC 서버를 켠 뒤 주소를 입력하세요.',
-                    style: TextStyle(fontSize: 12, color: Colors.black54),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: _urlController,
-                    decoration: InputDecoration(
-                      hintText: 'https://xxxxx.trycloudflare.com',
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
+          _buildSampleCard(VoiceRole.mom),
+          const SizedBox(height: 10),
+          _buildSampleCard(VoiceRole.dad),
+          const SizedBox(height: 16),
+
+          // 관리자 전용 영역: 서버 주소 및 자동 동기화 채널명 보호
+          if (!_adminUnlocked)
+            Card(
+              elevation: 0,
+              color: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                leading: const Icon(Icons.admin_panel_settings_rounded),
+                title: const Text(
+                  '관리자 서버 설정 (잠김)',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                subtitle: const Text(
+                  '서버 주소와 자동 동기화 채널은 관리자 PIN 입력 후 변경할 수 있어요.',
+                  style: TextStyle(fontSize: 12),
+                ),
+                trailing: const Icon(Icons.lock_rounded),
+                onTap: _unlockAdminSettings,
+              ),
+            )
+          else
+            Card(
+              elevation: 0,
+              color: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Text(
+                          '관리자 AI 서버 설정',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const Spacer(),
+                        TextButton(
+                          onPressed: () =>
+                              setState(() => _adminUnlocked = false),
+                          child: const Text('다시 잠그기'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: _urlController,
+                      decoration: InputDecoration(
+                        labelText: 'AI 서버 주소 (수동 입력용)',
+                        hintText: 'https://xxxxx.trycloudflare.com',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _channelController,
-                    decoration: InputDecoration(
-                      labelText: '자동 동기화 채널명 (Colab과 동일)',
-                      hintText: VoiceCloneService.defaultSyncChannel,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _channelController,
+                      decoration: InputDecoration(
+                        labelText: '자동 동기화 채널명 (Colab과 동일)',
+                        hintText: VoiceCloneService.defaultSyncChannel,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    alignment: WrapAlignment.end,
-                    children: [
-                      FilledButton.tonalIcon(
-                        onPressed: _syncing ? null : _autoFetchUrl,
-                        icon: _syncing
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.sync_rounded),
-                        label: const Text('최신 주소 자동 가져오기'),
-                      ),
-                      FilledButton.icon(
-                        onPressed: _saveUrl,
-                        icon: const Icon(Icons.save_rounded),
-                        label: const Text('저장'),
-                      ),
-                    ],
-                  ),
-                ],
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.end,
+                      children: [
+                        FilledButton.tonalIcon(
+                          onPressed: _syncing ? null : _autoFetchUrl,
+                          icon: _syncing
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child:
+                                      CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.sync_rounded),
+                          label: const Text('최신 주소 자동 가져오기'),
+                        ),
+                        FilledButton.icon(
+                          onPressed: _saveUrl,
+                          icon: const Icon(Icons.save_rounded),
+                          label: const Text('저장'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
         ],
       ),
     );
