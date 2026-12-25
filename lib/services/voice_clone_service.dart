@@ -13,7 +13,7 @@ import 'audio_service.dart';
 class VoiceCloneService {
   static const _configFileName = 'clone_server_url.txt';
   static const _channelFileName = 'clone_sync_channel.txt';
-  static const defaultSyncChannel = 'airang-tts-ko-2026-sync';
+  static const defaultSyncChannel = 'airang-tts-ko-2026-sync-!hgbr0501';
 
   Future<String> getSamplePath(VoiceRole role) async {
     final dir = await getApplicationDocumentsDirectory();
